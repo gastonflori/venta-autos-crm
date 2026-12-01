@@ -82,14 +82,19 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - **Celular:** el botón de guardar queda fijo abajo en los formularios de los modales y en el formulario de ingreso, así no hace falta bajar hasta el final.
 - **Probado:** reserva completa desde un celular de 390 px (botón visible sin scrollear, selector de cliente, seña y comprobante generado) y 23 pruebas E2E.
 
+### Ciclo 8 (01/12/2026): rendimiento
+- Medición con 500 unidades y 2.000 clientes (`node scripts/benchmark.js`). El tablero tardaba 778 ms porque recalculaba las coincidencias recorriendo todos los clientes por cada unidad.
+- Se creó `buildMatchIndex`: un índice que se arma una vez por pedido y se reutiliza en el tablero y en la ficha.
+- **Resultado:** tablero 78 ms; stock, clientes, catálogo y reportes por debajo de 110 ms.
+- **Probado:** 23 pruebas E2E y benchmark.
+
 ## Tareas priorizadas
 
-1. Rendimiento: el tablero calcula coincidencias y economía unidad por unidad; con más de ~300 unidades conviene cachear o calcular por consulta SQL. Medir con 500 unidades demo.
-2. Ficha pública: mostrar "VTV vigente" como dato de confianza (opcional, configurable en Sitio).
+1. Ficha pública: mostrar "VTV vigente" como dato de confianza (opcional, configurable en Sitio).
 3. Tabla de stock en celular: acciones rápidas (cambiar estado, compartir enlace) sin entrar a la ficha.
 4. Integraciones que requieren credenciales (bloqueadas): WhatsApp Business API, SMTP, Mercado Libre, ARCA, y respaldo de volumen de Railway (plan Pro).
 7. Integraciones que requieren credenciales (documentadas en el README): WhatsApp API, SMTP, Mercado Libre, ARCA.
 
 ## Próxima tarea exacta
 
-Ciclo 8, tarea 1: prueba de rendimiento con 500 unidades y 2.000 clientes (script en `scripts/`), medir `/api/dashboard`, `/api/vehicles` y `/autos`, y optimizar lo que supere los 300 ms.
+Ciclo 9, tarea 1: ficha pública con "VTV vigente hasta" como dato de confianza (configurable en Sitio público, activado por defecto), con prueba E2E de que no se muestran otros datos internos.

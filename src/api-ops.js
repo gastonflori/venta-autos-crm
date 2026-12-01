@@ -621,9 +621,11 @@ module.exports = function register(app) {
     // Unidades publicadas/listas que tienen clientes compatibles todavía sin oportunidad abierta
     try {
       const pub = db.prepare("SELECT id FROM vehicles WHERE deleted_at IS NULL AND status IN ('publicado','listo') ORDER BY id DESC LIMIT 60").all();
-      const handler = app.routes.find(rt => rt.method === "GET" && rt.re.test("/api/vehicles/1/matches"));
       let withMatches = 0, firstId = null;
-      if (handler && ctx.can("customers.read")) for (const v of pub) { const m = handler.handler({ ...ctx, params: { id: v.id } }); if (m.rows.length) { withMatches++; firstId = firstId || v.id; } }
+      if (ctx.can("customers.read") && pub.length) {
+        const idx = H.buildMatchIndex(db);
+        for (const v of pub) { const full = db.prepare("SELECT * FROM vehicles WHERE id = ?").get(v.id); if (idx.count(full)) { withMatches++; firstId = firstId || v.id; } }
+      }
       out.units_with_matches = withMatches;
       if (withMatches) alerts.push({ level: "baja", text: `${withMatches} unidad(es) disponibles con clientes que podrían estar interesados`, link: `#/vehiculo/${firstId}/consultas` });
     } catch (e) { void e; }
