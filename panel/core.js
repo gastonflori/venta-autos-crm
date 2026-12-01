@@ -56,9 +56,11 @@ window.L = (function () {
     wrap.innerHTML = `<div class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-head"><h2 id="mt">${x(title)}</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div><div class="modal-body">${body}</div>${actions ? `<div class="modal-foot">${actions}</div>` : ""}</div>`;
     document.body.appendChild(wrap); document.body.classList.add("noscroll");
     const prevFocus = document.activeElement;
-    const close = val => { wrap.remove(); if (!$(".modal-bg")) document.body.classList.remove("noscroll"); prevFocus?.focus?.(); resolve(val); };
+    let close = val => { wrap.remove(); if (!$(".modal-bg")) document.body.classList.remove("noscroll"); prevFocus?.focus?.(); resolve(val); };
     wrap.addEventListener("click", e => { if (e.target === wrap || e.target.closest("[data-close]")) close(null); });
-    wrap.addEventListener("keydown", e => { if (e.key === "Escape") close(null); });
+    const onKey = e => { if (e.key === "Escape" && document.querySelectorAll(".modal-bg")[document.querySelectorAll(".modal-bg").length - 1] === wrap) { e.stopPropagation(); close(null); } };
+    document.addEventListener("keydown", onKey);
+    const _close = close; close = val => { document.removeEventListener("keydown", onKey); _close(val); };
     const first = wrap.querySelector("input:not([type=hidden]),select,textarea,button:not([data-close])");
     setTimeout(() => first?.focus(), 30);
     onOpen?.(wrap.querySelector(".modal"), close);

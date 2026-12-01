@@ -718,6 +718,33 @@ module.exports = function register(app) {
     if (!ctx.can("customers.private")) rows.forEach(c => { delete c.doc_number; delete c.address; });
     return { rows };
   });
+  r("POST", "/api/customers/import", { perm: "customers.write", bodyLimit: 3 * 1048576 }, ctx => {
+    const rows = U.parseCsv(ctx.body.csv);
+    if (!rows.length) throw U.bad("El archivo no tiene filas");
+    if (rows.length > 5000) throw U.bad("Máximo 5.000 filas por importación");
+    const pick = (row, ...keys) => { for (const k of keys) { const f = Object.keys(row).find(h => h.trim().toLowerCase() === k.toLowerCase()); if (f && row[f]) return row[f]; } return null; };
+    let created = 0; const skipped = []; const errors = [];
+    rows.forEach((row, i) => {
+      const b = { name: pick(row, "Nombre", "Nombre y apellido", "Razón social", "Cliente", "name"), phone: pick(row, "Teléfono", "Telefono", "Celular", "WhatsApp", "phone"),
+        email: pick(row, "Email", "Correo", "Mail", "email"), doc_number: pick(row, "DNI", "CUIT", "Documento", "DNI/CUIT"), city: pick(row, "Localidad", "Ciudad"),
+        address: pick(row, "Dirección", "Direccion", "Domicilio"), interests: pick(row, "Intereses", "Interés", "Busca"), source: pick(row, "Origen", "Fuente") || "Importación", notes: pick(row, "Notas", "Observaciones") };
+      if (b.doc_number) b.doc_type = String(b.doc_number).replace(/\D/g, "").length >= 11 ? "CUIT" : "DNI";
+      try {
+        const dup = findDuplicateCustomer(ctx.db, { phone: b.phone, email: b.email ? b.email.toLowerCase() : null, doc_number: b.doc_number });
+        if (dup) { skipped.push({ row: i + 2, name: b.name, existing: dup.name }); return; }
+        tx(ctx.db, () => upsertCustomer(ctx, b, { allowDuplicate: true }));
+        created++;
+      } catch (e) { errors.push({ row: i + 2, error: e.message }); }
+    });
+    audit(ctx, "customer", null, "import", `Importación de clientes: ${created} creados, ${skipped.length} ya existían, ${errors.length} con error`);
+    return { created, skipped, errors };
+  });
+  r("GET", "/api/customers/export", { perm: "data.export" }, ctx => {
+    const rows = ctx.db.prepare("SELECT c.*, u.name AS assigned_name FROM customers c LEFT JOIN users u ON u.id = c.assigned_user_id WHERE c.deleted_at IS NULL ORDER BY c.name").all();
+    ctx.res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="clientes-${U.todayAR()}.csv"` });
+    ctx.res.end(U.toCsv(rows, [["name", "Nombre"], ["phone", "Teléfono"], ["email", "Email"], ["doc_type", "Tipo doc"], ["doc_number", "DNI/CUIT"], ["city", "Localidad"], ["address", "Dirección"],
+      ["interests", "Intereses"], ["source", "Origen"], ["assigned_name", "Vendedor"], ["notes", "Notas"], ["created_at", "Alta"]]));
+  });
   r("POST", "/api/customers", { perm: "customers.write" }, ctx => tx(ctx.db, () => ({ id: upsertCustomer(ctx, ctx.body, { allowDuplicate: !!ctx.body.force }) })));
   r("GET", "/api/customers/:id", { perm: "customers.read" }, ctx => {
     const c = getOr404(ctx.db, "customers", ctx.params.id, "Cliente no encontrado");

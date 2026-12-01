@@ -367,3 +367,14 @@ test("Ciclo 4: posventa automática y alertas de documentación", async () => {
   const post = sale.tasks.filter(t => t.type === "posventa").map(t => t.due_at.slice(0, 10)).sort();
   assert.deepEqual(post, ["2026-11-08", "2026-12-01"]);
 });
+
+test("Ciclo 5: importación y exportación de clientes", async () => {
+  const csv = "Nombre;Teléfono;Email;DNI/CUIT;Intereses\nImport Uno;+54 9 342 600-0001;uno@imp.com;30111111;SUV\nImport Dos;3426000002;;;Pick-up\nRepetido;+54 9 342 600-0001;;;\n;3426000009;;;\n";
+  const r = await ok("administrativo", "POST", "/api/customers/import", { csv });
+  assert.equal(r.created, 2); assert.equal(r.skipped.length, 1); assert.equal(r.errors.length, 1);
+  assert.equal(r.skipped[0].existing, "Import Uno");
+  const exp = await req("administrativo", "GET", "/api/customers/export", null, true);
+  const text = await exp.text();
+  assert.ok(text.includes("Import Uno") && text.includes("30111111"));
+  assert.equal((await req("vendedor", "GET", "/api/customers/export", null, true)).status, 403, "el vendedor no exporta la base");
+});

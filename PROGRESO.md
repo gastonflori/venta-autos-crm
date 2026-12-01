@@ -65,14 +65,20 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - **Vencimientos:** migración 4 con los campos `vtv_until` y `docs_pending` en vehicles. Alertas en el tablero: VTV vencida o por vencer (días configurables) y documentación pendiente en unidades a la venta o vendidas. Nuevo filtro "Documentación / VTV" en Stock.
 - **Probado:** 21 pruebas E2E (nueva: posventa con fechas exactas, alertas y filtro). Migración sobre una base existente con respaldo previo automático. Prueba en navegador: edición, ficha, filtro, alertas y configuración.
 
+### Ciclo 5 (01/12/2026): datos de clientes
+- **Importación de clientes por CSV:** detecta columnas en español, no duplica (por teléfono, email o documento) y muestra el detalle de filas omitidas o con error.
+- **Exportación CSV de clientes:** solo admin y administrativo (permiso `data.export`); el vendedor no puede bajar la base.
+- **Bug corregido:** los modales de resultado se abrían encima del formulario y Escape cerraba el de abajo. Ahora el resultado se muestra después de cerrar el formulario y Escape cierra solo el modal superior (también en la importación de unidades).
+- **Probado:** 22 pruebas E2E (nueva: importación con duplicados y errores, exportación y permiso) y prueba en el navegador del celular. Regresión completa del flujo ingreso → inspección → fotos → publicación → consulta, sin errores.
+
 ## Tareas priorizadas
 
 1. Rendimiento: el tablero calcula coincidencias y economía unidad por unidad; con más de ~300 unidades conviene cachear o calcular por consulta SQL.
 2. Reporte de embudo por etapa: tiempo promedio por etapa de las consultas (usar el historial en `activities` de tipo "estado").
-3. Importación de clientes por CSV.
-4. Ficha pública: mostrar "VTV vigente" como dato de confianza (opcional, configurable).
+3. Ficha pública: mostrar "VTV vigente" como dato de confianza (opcional, configurable).
+4. Reservas: aviso automático en el tablero el día del vencimiento, con WhatsApp al cliente para prorrogar o cerrar.
 7. Integraciones que requieren credenciales (documentadas en el README): WhatsApp API, SMTP, Mercado Libre, ARCA.
 
 ## Próxima tarea exacta
 
-Ciclo 5, tarea 3: importación de clientes por CSV (mismo formato que la importación de unidades, deduplicando por teléfono, email o DNI), con prueba E2E.
+Ciclo 6, tarea 2: reporte de embudo por etapa (tiempo promedio en cada etapa, a partir de `activities.type = 'estado'` y de `leads.first_response_at`), con prueba E2E y vista en Reportes → Consultas.

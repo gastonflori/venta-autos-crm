@@ -136,7 +136,7 @@
         const file = f.querySelector("input[type=file]").files[0]; if (!file) throw new Error("Elegí un archivo");
         const csv = await file.text(); const res = await L.post("/api/vehicles/import", { csv });
         L.toast(`${res.created} unidad(es) importada(s)${res.errors.length ? `, ${res.errors.length} con error` : ""}`, res.errors.length ? "err" : "ok");
-        if (res.errors.length) await L.modal({ title: "Filas con error", body: `<ul>${res.errors.map(e => `<li>Fila ${e.row}: ${x(e.error)}</li>`).join("")}</ul>` });
+        if (res.errors.length) setTimeout(() => L.modal({ title: "Filas con error", body: `<ul>${res.errors.map(e => `<li>Fila ${e.row}: ${x(e.error)}</li>`).join("")}</ul>` }), 50);
         L.render();
       } }));
   };

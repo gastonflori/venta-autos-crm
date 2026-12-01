@@ -244,7 +244,7 @@
   // ---------- Clientes ----------
   L.views.clientes = async r => {
     const d = await L.get("/api/customers" + L.qs({ q: r.q.q, assigned: r.q.assigned, followup: r.q.followup }));
-    return `<div class="page"><div class="page-head"><h1>Clientes</h1>${L.can("customers.write") ? `<button class="btn" data-new>+ Nuevo cliente</button>` : ""}</div>
+    return `<div class="page"><div class="page-head"><h1>Clientes</h1><div class="actions">${L.can("customers.write") ? `<button class="btn" data-new>+ Nuevo cliente</button><button class="btn ghost" data-import>Importar CSV</button>` : ""}${L.can("data.export") ? `<a class="btn ghost" href="/api/customers/export">Exportar CSV</a>` : ""}</div></div>
       <div class="filters-bar"><input type="search" id="cq" placeholder="Nombre, teléfono, email, DNI o interés" value="${x(r.q.q || "")}" aria-label="Buscar clientes"></div>
       <div class="chips"><button class="chip ${r.q.assigned ? "on" : ""}" data-f="assigned">Mis clientes</button><button class="chip ${r.q.followup ? "on" : ""}" data-f="followup">Con seguimiento pendiente</button></div>
       ${L.table(d.rows, [{ l: "Cliente", f: c => `<strong>${x(c.name)}</strong>${L.demo(c)}<br><small class="muted">${x(c.city || "")}</small>` }, { l: "Contacto", f: c => `${x(c.phone || "")}<br><small>${x(c.email || "")}</small>` },
@@ -257,6 +257,16 @@
     let t; $("#cq", m).addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => L.setQuery({ q: e.target.value }), 350); });
     $$("[data-f]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ [b.dataset.f]: r.q[b.dataset.f] ? "" : (b.dataset.f === "assigned" ? "me" : "1") })));
     $("[data-new]", m)?.addEventListener("click", () => L.actions.newCustomer());
+    $("[data-import]", m)?.addEventListener("click", () => L.formModal({ title: "Importar clientes desde CSV", ok: "Importar",
+      fields: `<p class="muted">Columnas reconocidas: Nombre, Teléfono, Email, DNI/CUIT, Localidad, Dirección, Intereses, Origen, Notas. Separador ; o ,. Los clientes que ya existen (mismo teléfono, email o documento) no se duplican.</p>
+        <label class="fld full">Archivo CSV<input type="file" name="file" accept=".csv,text/csv" required></label>`,
+      submit: async (d, f) => {
+        const file = f.querySelector("input[type=file]").files[0]; if (!file) throw new Error("Elegí un archivo");
+        const res = await L.post("/api/customers/import", { csv: await file.text() });
+        L.toast(`${res.created} cliente(s) importado(s)${res.skipped.length ? `, ${res.skipped.length} ya existían` : ""}${res.errors.length ? `, ${res.errors.length} con error` : ""}`, res.errors.length ? "err" : "ok");
+        if (res.skipped.length || res.errors.length) setTimeout(() => L.modal({ title: "Detalle de la importación", body: `${res.skipped.length ? `<h4>Ya existían (no se duplicaron)</h4><ul class="small">${res.skipped.map(z => `<li>Fila ${z.row}: ${x(z.name || "")} → ${x(z.existing)}</li>`).join("")}</ul>` : ""}${res.errors.length ? `<h4>Con error</h4><ul class="small">${res.errors.map(z => `<li>Fila ${z.row}: ${x(z.error)}</li>`).join("")}</ul>` : ""}` }), 50);
+        L.render();
+      } }));
   };
   L.views.cliente = async r => {
     const c = await L.get("/api/customers/" + r.id); L._c = c;
