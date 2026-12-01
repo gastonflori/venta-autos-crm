@@ -378,3 +378,13 @@ test("Ciclo 5: importación y exportación de clientes", async () => {
   assert.ok(text.includes("Import Uno") && text.includes("30111111"));
   assert.equal((await req("vendedor", "GET", "/api/customers/export", null, true)).status, 403, "el vendedor no exporta la base");
 });
+
+test("Ciclo 6: reporte de consultas por vendedor y tiempos", async () => {
+  const rep = await ok("admin", "GET", "/api/reports/consultas?from=2000-01-01&to=2100-01-01");
+  assert.ok(rep.summary.by_seller && Object.keys(rep.summary.by_seller).length >= 1);
+  const tot = Object.values(rep.summary.by_seller).reduce((a, b) => a + b.total, 0);
+  assert.equal(tot, rep.summary.total, "la suma por vendedor coincide con el total");
+  assert.ok(rep.summary.avg_days_to_sale !== undefined);
+  const st = await ok("admin", "GET", "/api/settings");
+  assert.ok(st.messages.reserva.includes("{vehiculo}"));
+});

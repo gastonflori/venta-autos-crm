@@ -647,7 +647,7 @@ module.exports = function register(app) {
         rows = db.prepare(`SELECT s.*, v.code, v.brand, v.model, v.year, v.origin, v.intake_date, c.name AS customer_name, u.name AS seller_name FROM sales s JOIN vehicles v ON v.id = s.vehicle_id
           JOIN customers c ON c.id = s.customer_id LEFT JOIN users u ON u.id = s.seller_id WHERE ${w.join(" AND ")} ORDER BY s.date`).all(...p).map(s => {
           const sum = F.saleSummary(db, s);
-          return { ...s, days_to_sell: s.intake_date ? U.daysBetween(s.intake_date, s.date) : null, collected: sum.collected, balance: sum.balance,
+          return { ...s, origin: C.ORIGINS[s.origin] || s.origin, days_to_sell: s.intake_date ? U.daysBetween(s.intake_date, s.date) : null, collected: sum.collected, balance: sum.balance,
             margin: fin ? sum.economics.realized_margin : null, cost: fin ? sum.economics.total_cost : null };
         });
         cols = [["date", "Fecha"], ["number", "Operación"], ["code", "Unidad"], ["brand", "Marca"], ["model", "Modelo"], ["year", "Año"], ["origin", "Origen"], ["customer_name", "Cliente"], ["seller_name", "Vendedor"], ["currency", "Moneda"], ["final_price", "Precio final"], ["collected", "Cobrado"], ["balance", "Saldo"], ["days_to_sell", "Días en stock"]];
@@ -700,6 +700,18 @@ module.exports = function register(app) {
           conv_visit: total ? U.r2(visited / total * 100) : 0, conv_reservation: total ? U.r2(reserved / total * 100) : 0, conv_sale: total ? U.r2(sold / total * 100) : 0,
           avg_response_hours: responded.length ? U.r2(responded.reduce((a, l) => a + (Date.parse(l.first_response_at) - Date.parse(l.created_at)) / 3600000, 0) / responded.length) : null,
           by_source: bySource, lost_reasons: leads.filter(l => l.lost_reason).reduce((a, l) => { a[l.lost_reason] = (a[l.lost_reason] || 0) + 1; return a; }, {}) };
+        const avgDays = list => list.length ? U.r2(list.reduce((t, l) => t + (Date.parse(l.closed_at) - Date.parse(l.created_at)) / 86400000, 0) / list.length) : null;
+        summary.avg_days_to_sale = avgDays(leads.filter(l => l.status === "vendido" && l.closed_at));
+        summary.avg_days_to_discard = avgDays(leads.filter(l => l.status === "descartado" && l.closed_at));
+        // Rendimiento por vendedor
+        const bySeller = {};
+        for (const l of leads) {
+          const k = l.assigned_user_id ? (H.userName(db, l.assigned_user_id) || "—") : "Sin asignar";
+          const b = bySeller[k] = bySeller[k] || { total: 0, vendidas: 0, respondidas: 0, horas: 0 };
+          b.total++; if (l.status === "vendido") b.vendidas++;
+          if (l.first_response_at) { b.respondidas++; b.horas += (Date.parse(l.first_response_at) - Date.parse(l.created_at)) / 3600000; }
+        }
+        summary.by_seller = Object.fromEntries(Object.entries(bySeller).map(([k, b]) => [k, { total: b.total, vendidas: b.vendidas, conversion: b.total ? U.r2(b.vendidas / b.total * 100) : 0, respuesta_horas: b.respondidas ? U.r2(b.horas / b.respondidas) : null }]));
         rows = Object.entries(bySource).map(([source, v]) => ({ source, ...v, conversion: v.total ? U.r2(v.vendidas / v.total * 100) : 0 }));
         cols = [["source", "Origen"], ["total", "Consultas"], ["vendidas", "Ventas"], ["conversion", "Conversión %"]];
         break;
@@ -758,7 +770,7 @@ module.exports = function register(app) {
       if ("doc_alert_days" in v) v.doc_alert_days = U.num(v.doc_alert_days, { min: 1, max: 365, int: true, label: "Días de aviso de documentación" }) ?? 30;
     }
     if (key === "messages") {
-      for (const k of Object.keys(v)) { if (!["saludo", "consulta", "unidad_nueva", "recordatorio_cuota", "portal"].includes(k)) delete v[k]; else v[k] = String(v[k] || "").slice(0, 1000); }
+      for (const k of Object.keys(v)) { if (!["saludo", "consulta", "unidad_nueva", "recordatorio_cuota", "portal", "reserva"].includes(k)) delete v[k]; else v[k] = String(v[k] || "").slice(0, 1000); }
     }
     if (key === "business") {
       if (v.whatsapp && !/^\+?\d[\d\s-]{7,}$/.test(v.whatsapp)) throw U.bad("WhatsApp: usá formato internacional, ej. +54 9 342 555 1234");

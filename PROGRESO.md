@@ -71,14 +71,20 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - **Bug corregido:** los modales de resultado se abrían encima del formulario y Escape cerraba el de abajo. Ahora el resultado se muestra después de cerrar el formulario y Escape cierra solo el modal superior (también en la importación de unidades).
 - **Probado:** 22 pruebas E2E (nueva: importación con duplicados y errores, exportación y permiso) y prueba en el navegador del celular. Regresión completa del flujo ingreso → inspección → fotos → publicación → consulta, sin errores.
 
+### Ciclo 6 (01/12/2026): gestión comercial
+- **Reporte de consultas:** rendimiento por vendedor (consultas, ventas, conversión y tiempo promedio de respuesta) y días promedio hasta la venta y hasta el descarte. La suma por vendedor se verifica contra el total.
+- **Reservas:** botón "Avisar" con WhatsApp de vencimiento (plantilla nueva "reserva", editable).
+- **Bugs corregidos en reportes:** los conteos se mostraban con formato de dinero ("$ 2" en Consultas); ahora el formato de dinero se aplica solo a filas con moneda y la conversión se muestra en %. El origen en el reporte de ventas aparecía como código interno; ahora se muestra con su etiqueta.
+- **Probado:** 23 pruebas E2E y revisión en el navegador de los 6 reportes.
+
 ## Tareas priorizadas
 
 1. Rendimiento: el tablero calcula coincidencias y economía unidad por unidad; con más de ~300 unidades conviene cachear o calcular por consulta SQL.
-2. Reporte de embudo por etapa: tiempo promedio por etapa de las consultas (usar el historial en `activities` de tipo "estado").
-3. Ficha pública: mostrar "VTV vigente" como dato de confianza (opcional, configurable).
-4. Reservas: aviso automático en el tablero el día del vencimiento, con WhatsApp al cliente para prorrogar o cerrar.
+2. Ficha pública: mostrar "VTV vigente" como dato de confianza (opcional, configurable).
+3. Panel en celular: revisar formularios largos (venta e ingreso) con teclado en pantalla y botón de guardar fijo.
+4. Comprobante de seña imprimible al registrar la reserva.
 7. Integraciones que requieren credenciales (documentadas en el README): WhatsApp API, SMTP, Mercado Libre, ARCA.
 
 ## Próxima tarea exacta
 
-Ciclo 6, tarea 2: reporte de embudo por etapa (tiempo promedio en cada etapa, a partir de `activities.type = 'estado'` y de `leads.first_response_at`), con prueba E2E y vista en Reportes → Consultas.
+Ciclo 7, tarea 4: comprobante de seña imprimible al registrar la reserva (y desde la lista de reservas), con datos de la unidad, el cliente, el importe, el vencimiento y las condiciones.

@@ -162,6 +162,7 @@ const DEFAULT_SETTINGS = {
     consulta: "Hola {nombre}! Te escribo de {agencia} por tu consulta sobre el {vehiculo}. ¿Seguís interesado/a?",
     unidad_nueva: "Hola {nombre}! Te escribo de {agencia}: ingresó un {vehiculo} que puede interesarte. Mirá fotos y datos acá: {link}",
     recordatorio_cuota: "Hola {nombre}, te recordamos desde {agencia}: {detalle}. Total {total}. Cualquier consulta, escribinos. ¡Gracias!",
+    reserva: "Hola {nombre}, te recordamos que la reserva del {vehiculo} vence el {detalle}. ¿Avanzamos con la operación o necesitás más tiempo?",
     portal: "Hola {nombre}! Te habilitamos el acceso a tu cuenta en {agencia}. Creá tu contraseña acá: {link}"
   },
   checklist: DEFAULT_CHECKLIST,
