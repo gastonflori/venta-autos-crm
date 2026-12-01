@@ -355,6 +355,15 @@ module.exports = function register(app) {
     const when = U.datetime(ctx.body.delivered_at) || U.nowIso().slice(0, 16);
     ctx.db.prepare("UPDATE sales SET status = 'entregada', delivered_at = ?, updated_at = ? WHERE id = ?").run(when, U.nowIso(), sale.id);
     ctx.db.prepare("UPDATE vehicles SET status = 'entregado', delivered_at = ?, updated_at = ? WHERE id = ?").run(when, U.nowIso(), sale.vehicle_id);
+    // Seguimiento posventa automático (días configurables en Parámetros)
+    const days = (C.getSettings(ctx.db).commercial.postsale_days || []).map(Number).filter(n => n > 0 && n <= 730);
+    const veh = ctx.db.prepare("SELECT brand, model FROM vehicles WHERE id = ?").get(sale.vehicle_id);
+    const cust = ctx.db.prepare("SELECT name FROM customers WHERE id = ?").get(sale.customer_id);
+    for (const dd of days) {
+      const due = new Date(Date.parse(when.slice(0, 10)) + dd * 86400000).toISOString().slice(0, 10) + "T10:00";
+      ctx.db.prepare("INSERT INTO tasks (title, type, priority, due_at, assigned_user_id, vehicle_id, customer_id, sale_id, created_by, created_at, updated_at) VALUES (?, 'posventa', 'media', ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(`Seguimiento posventa ${dd} días — ${cust.name} (${veh.brand} ${veh.model})`, due, sale.seller_id, sale.vehicle_id, sale.customer_id, sale.id, ctx.user.id, U.nowIso(), U.nowIso());
+    }
     audit(ctx, "vehicle", sale.vehicle_id, "delivery", `Entregado — venta ${sale.number}${sum.balance > 0.009 ? ` (saldo pendiente ${U.fmtMoney(sum.balance, sale.currency)})` : ""}`);
     audit(ctx, "sale", sale.id, "delivery", `Entrega registrada ${when.replace("T", " ")}${ctx.body.notes ? ": " + String(ctx.body.notes).slice(0, 200) : ""}`);
     return { ok: true };
@@ -601,6 +610,12 @@ module.exports = function register(app) {
     if (incomplete) alerts.push({ level: "media", text: `${incomplete} publicación(es) incompleta(s)`, link: "#/stock?incomplete=1" });
     if (stale) alerts.push({ level: "baja", text: `${stale} unidad(es) con más de ${s.commercial.stale_days} días en stock`, link: "#/stock?stale=1" });
     if (out.installments?.due_soon.count) alerts.push({ level: "baja", text: `${out.installments.due_soon.count} cuota(s) vencen en ${s.commercial.installment_alert_days} días`, link: "#/cuotas?filter=proximas" });
+    const docDays = s.commercial.doc_alert_days || 30;
+    const vtv = db.prepare(`SELECT COUNT(*) n FROM vehicles WHERE deleted_at IS NULL AND vtv_until IS NOT NULL AND vtv_until <= ? AND status IN (${C.STOCK_STATUSES.map(() => "?").join(",")})`).get(U.todayAR(docDays), ...C.STOCK_STATUSES).n;
+    if (vtv) alerts.push({ level: "media", text: `${vtv} unidad(es) en stock con VTV vencida o por vencer en ${docDays} días`, link: "#/stock?docs=1" });
+    const pend = db.prepare(`SELECT COUNT(*) n FROM vehicles WHERE deleted_at IS NULL AND docs_pending IS NOT NULL AND docs_pending <> '' AND status IN ('listo','publicado','reservado','vendido')`).get().n;
+    if (pend) alerts.push({ level: "media", text: `${pend} unidad(es) a la venta o vendidas con documentación pendiente`, link: "#/stock?docs=1" });
+    out.docs_alerts = { vtv, pending: pend };
     const consExp = db.prepare("SELECT COUNT(*) n FROM vehicles WHERE origin = 'consignacion' AND deleted_at IS NULL AND consignment_until IS NOT NULL AND consignment_until <= ? AND status IN ('ingresado','revision','preparacion','listo','publicado')").get(U.todayAR(7)).n;
     if (consExp) alerts.push({ level: "media", text: `${consExp} consignación(es) vencen en 7 días o menos`, link: "#/stock?origin=consignacion" });
     // Unidades publicadas/listas que tienen clientes compatibles todavía sin oportunidad abierta
@@ -739,6 +754,8 @@ module.exports = function register(app) {
         if (k in v) v[k] = U.num(v[k], { min, max, label: k }) ?? 0;
       if ("commission_base" in v) v.commission_base = U.oneOf(v.commission_base, ["margen", "precio"], { label: "Base de comisión" });
       if ("default_currency" in v) v.default_currency = U.currency(v.default_currency);
+      if ("postsale_days" in v) v.postsale_days = (Array.isArray(v.postsale_days) ? v.postsale_days : String(v.postsale_days).split(/[,;\s]+/)).map(Number).filter(n => Number.isInteger(n) && n > 0 && n <= 730).slice(0, 6);
+      if ("doc_alert_days" in v) v.doc_alert_days = U.num(v.doc_alert_days, { min: 1, max: 365, int: true, label: "Días de aviso de documentación" }) ?? 30;
     }
     if (key === "messages") {
       for (const k of Object.keys(v)) { if (!["saludo", "consulta", "unidad_nueva", "recordatorio_cuota", "portal"].includes(k)) delete v[k]; else v[k] = String(v[k] || "").slice(0, 1000); }

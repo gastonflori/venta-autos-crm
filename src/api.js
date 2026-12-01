@@ -136,6 +136,8 @@ function readVehicleInput(ctx, b, existing = {}) {
   set("doors", x => U.num(x, { min: 1, max: 6, int: true, label: "Puertas" }));
   set("plate", x => U.plate(x));
   set("vin", x => { const s = U.str(x, { max: 30, label: "VIN / chasis" }); return s ? s.toUpperCase().replace(/\s/g, "") : null; });
+  set("vtv_until", x => U.date(x, { label: "VTV vigente hasta" }));
+  set("docs_pending", x => U.str(x, { max: 500, label: "Documentación pendiente" }));
   set("intake_date", x => U.date(x, { label: "Fecha de ingreso" }) || existing.intake_date || U.todayAR());
   set("currency", x => U.currency(x || existing.currency));
   set("list_price", x => U.num(x, { min: 0, label: "Precio de publicación" }));
@@ -260,6 +262,7 @@ module.exports = function register(app) {
     const s = C.getSettings(ctx.db);
     if (q.incomplete === "1") rows = rows.filter(v => ["listo", "publicado", "reservado"].includes(v.status) && v.publication_issues.length);
     if (q.stale === "1") rows = rows.filter(v => C.STOCK_STATUSES.includes(v.status) && v.days_in_stock >= s.commercial.stale_days);
+    if (q.docs === "1") { const lim = U.todayAR(s.commercial.doc_alert_days || 30); rows = rows.filter(v => (v.docs_pending && !["entregado", "retirado"].includes(v.status)) || (v.vtv_until && v.vtv_until <= lim && C.STOCK_STATUSES.includes(v.status))); }
     return { rows };
   });
 

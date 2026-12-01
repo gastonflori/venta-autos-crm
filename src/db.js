@@ -264,6 +264,14 @@ const migrations = [
         token_hash TEXT PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id),
         expires_at TEXT NOT NULL, created_at TEXT NOT NULL);
     `
+  },
+  {
+    id: 4,
+    name: "vencimientos_documentacion",
+    sql: `
+      ALTER TABLE vehicles ADD COLUMN vtv_until TEXT;
+      ALTER TABLE vehicles ADD COLUMN docs_pending TEXT;
+    `
   }
 ];
 

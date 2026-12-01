@@ -143,6 +143,8 @@ const DEFAULT_SETTINGS = {
     late_fee_pct_monthly: 0,
     commission_base: "margen",
     commission_default_pct: 0,
+    postsale_days: [7, 30],
+    doc_alert_days: 30,
     consignment_default_commission_pct: 0,
     locations: ["Salón", "Depósito", "Taller"]
   },

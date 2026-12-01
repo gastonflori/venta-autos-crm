@@ -347,3 +347,23 @@ test("Ciclo 3: plantillas de mensajes configurables", async () => {
   const meta = await ok("vendedor", "GET", "/api/meta");
   assert.equal(meta.settings.messages.saludo, "Buenas {nombre}, {agencia} acá.");
 });
+
+test("Ciclo 4: posventa automática y alertas de documentación", async () => {
+  await ok("admin", "PUT", "/api/settings/commercial", { value: { postsale_days: "7, 30, abc", doc_alert_days: 20 } });
+  const st = await ok("admin", "GET", "/api/settings");
+  assert.deepEqual(st.commercial.postsale_days, [7, 30]);
+  const { id } = await ok("admin", "POST", "/api/vehicles", { brand: "Renault", model: "Sandero", year: 2020, currency: "ARS", list_price: 9000000, purchase_price: 7000000,
+    vtv_until: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10), docs_pending: "Falta 08 firmado" });
+  await ok("admin", "POST", `/api/vehicles/${id}/status`, { status: "listo" });
+  const dash = await ok("admin", "GET", "/api/dashboard");
+  assert.ok(dash.docs_alerts.vtv >= 1 && dash.docs_alerts.pending >= 1);
+  assert.ok(dash.alerts.some(a => /VTV/.test(a.text)));
+  const docs = await ok("admin", "GET", "/api/vehicles?docs=1");
+  assert.ok(docs.rows.some(v => v.id === id));
+  const buyer = await ok("admin", "POST", "/api/customers", { name: "Posventa Test", phone: "+54 9 342 888-0001" });
+  const s = await ok("admin", "POST", "/api/sales", { vehicle_id: id, customer_id: buyer.id, final_price: 9000000, commission_pct: 0, payments: [{ amount: 9000000, account_id: S.acc }] });
+  await ok("admin", "POST", `/api/sales/${s.id}/deliver`, { delivered_at: "2026-11-01T10:00" });
+  const sale = await ok("admin", "GET", `/api/sales/${s.id}`);
+  const post = sale.tasks.filter(t => t.type === "posventa").map(t => t.due_at.slice(0, 10)).sort();
+  assert.deepEqual(post, ["2026-11-08", "2026-12-01"]);
+});

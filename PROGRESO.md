@@ -60,15 +60,19 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - **Tablero:** alerta de unidades disponibles con clientes que podrían estar interesados.
 - **Probado:** 20 pruebas E2E (nueva: plantillas y permisos), prueba en navegador de plantillas y del comprobante de liquidación con importes verificados, y alerta en el tablero.
 
+### Ciclo 4 (01/12/2026): posventa y documentación
+- **Posventa automática:** al registrar la entrega se crean tareas "Seguimiento posventa N días", asignadas al vendedor. N se configura en Parámetros (por defecto 7 y 30).
+- **Vencimientos:** migración 4 con los campos `vtv_until` y `docs_pending` en vehicles. Alertas en el tablero: VTV vencida o por vencer (días configurables) y documentación pendiente en unidades a la venta o vendidas. Nuevo filtro "Documentación / VTV" en Stock.
+- **Probado:** 21 pruebas E2E (nueva: posventa con fechas exactas, alertas y filtro). Migración sobre una base existente con respaldo previo automático. Prueba en navegador: edición, ficha, filtro, alertas y configuración.
+
 ## Tareas priorizadas
 
 1. Rendimiento: el tablero calcula coincidencias y economía unidad por unidad; con más de ~300 unidades conviene cachear o calcular por consulta SQL.
-2. Seguimiento posventa automático: tareas a 7 y 30 días de la entrega (configurable).
-3. Vencimiento de documentación de unidades en stock (VTV, verificación) con alerta.
-4. Historial de cambios de estado de las consultas en reportes (tiempo promedio por etapa).
-5. Importación de clientes por CSV.
+2. Reporte de embudo por etapa: tiempo promedio por etapa de las consultas (usar el historial en `activities` de tipo "estado").
+3. Importación de clientes por CSV.
+4. Ficha pública: mostrar "VTV vigente" como dato de confianza (opcional, configurable).
 7. Integraciones que requieren credenciales (documentadas en el README): WhatsApp API, SMTP, Mercado Libre, ARCA.
 
 ## Próxima tarea exacta
 
-Ciclo 4, tarea 2: seguimiento posventa automático (crear tareas de posventa a N días de la entrega; N configurable en Parámetros), con prueba E2E.
+Ciclo 5, tarea 3: importación de clientes por CSV (mismo formato que la importación de unidades, deduplicando por teléfono, email o DNI), con prueba E2E.

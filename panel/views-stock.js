@@ -95,10 +95,10 @@
   // ---------- Stock ----------
   L.views.stock = async r => {
     const q = r.q;
-    const d = await L.get("/api/vehicles" + L.qs({ status: q.status || (q.incomplete || q.stale || q.deleted ? "" : "stock"), q: q.q, origin: q.origin, incomplete: q.incomplete, stale: q.stale, deleted: q.deleted }));
+    const d = await L.get("/api/vehicles" + L.qs({ status: q.status || (q.incomplete || q.stale || q.deleted || q.docs ? "" : "stock"), q: q.q, origin: q.origin, incomplete: q.incomplete, stale: q.stale, deleted: q.deleted, docs: q.docs }));
     const st = L.meta.enums.vehicle_statuses;
     const chips = [["stock", "En stock"], ["ingresado,revision,preparacion", "En preparación"], ["listo", "Listos"], ["publicado", "Publicados"], ["reservado", "Reservados"], ["vendido", "Vendidos"], ["entregado", "Entregados"], ["retirado", "Retirados"]];
-    const cur = q.status || (q.incomplete || q.stale || q.deleted ? "" : "stock");
+    const cur = q.status || (q.incomplete || q.stale || q.deleted || q.docs ? "" : "stock");
     const costs = L.can("vehicles.costs");
     return `<div class="page">
       <div class="page-head"><h1>Stock de vehículos</h1><div class="actions">
@@ -109,7 +109,7 @@
         <select id="so" aria-label="Origen"><option value="">Todos los orígenes</option>${Object.entries(L.meta.enums.origins).map(([k, l]) => `<option value="${k}" ${q.origin === k ? "selected" : ""}>${l}</option>`).join("")}</select>
       </div>
       <div class="chips">${chips.map(([k, l]) => `<button class="chip ${cur === k ? "on" : ""}" data-st="${k}">${l}</button>`).join("")}
-        <button class="chip ${q.incomplete ? "on" : ""}" data-flag="incomplete">Publicación incompleta</button><button class="chip ${q.stale ? "on" : ""}" data-flag="stale">Baja rotación</button>
+        <button class="chip ${q.incomplete ? "on" : ""}" data-flag="incomplete">Publicación incompleta</button><button class="chip ${q.stale ? "on" : ""}" data-flag="stale">Baja rotación</button><button class="chip ${q.docs ? "on" : ""}" data-flag="docs">Documentación / VTV</button>
         ${L.can("vehicles.status") ? `<button class="chip ${q.deleted ? "on" : ""}" data-flag="deleted">Dados de baja</button>` : ""}</div>
       <p class="muted small">${d.rows.length} unidad(es)</p>
       ${L.table(d.rows, [
@@ -127,8 +127,8 @@
   L.views.stock.after = (m, r) => {
     let t; $("#sq", m).addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => L.setQuery({ q: e.target.value }), 350); });
     $("#so", m).addEventListener("change", e => L.setQuery({ origin: e.target.value }));
-    $$("[data-st]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: b.dataset.st, incomplete: "", stale: "", deleted: "" })));
-    $$("[data-flag]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: "", incomplete: "", stale: "", deleted: "", [b.dataset.flag]: r.q[b.dataset.flag] ? "" : "1" })));
+    $$("[data-st]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: b.dataset.st, incomplete: "", stale: "", deleted: "", docs: "" })));
+    $$("[data-flag]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: "", incomplete: "", stale: "", deleted: "", docs: "", [b.dataset.flag]: r.q[b.dataset.flag] ? "" : "1" })));
     $("[data-import]", m)?.addEventListener("click", () => L.formModal({ title: "Importar unidades desde CSV", ok: "Importar",
       fields: `<p class="muted">Columnas reconocidas: Marca, Modelo, Versión, Año, Km, Combustible, Transmisión, Color, Dominio, VIN, Ubicación, Moneda, Precio publicación, Costo adquisición, Descripción. Separador ; o ,. Las unidades entran como "Ingresado".</p>
         <label class="fld full">Archivo CSV<input type="file" name="file" accept=".csv,text/csv" required></label>`,
@@ -176,6 +176,8 @@
       ${fld("plate", "Dominio / patente", v.plate, { ph: "AA123BB" })}
       ${fld("vin", "VIN / N° de chasis", v.vin)}
       ${fld("engine_number", "N° de motor", v.engine_number)}
+      ${fld("vtv_until", "VTV / RTO vigente hasta", v.vtv_until, { type: "date" })}
+      ${fld("docs_pending", "Documentación pendiente", v.docs_pending, { full: true, ph: "Ej: falta 08 firmado, informe de dominio, cédula azul" })}
     </div></fieldset>
     <fieldset><legend>Precios ${costs ? "y costos" : ""}</legend><div class="grid3">
       ${fld("currency", "Moneda", v.currency || s.commercial.default_currency, { type: "select", options: [["ARS", "Pesos (ARS)"], ["USD", "Dólares (USD)"]], empty: false })}
@@ -307,7 +309,7 @@
         return `<div class="cols2"><div class="card"><div class="card-head"><h3>Datos generales</h3>${L.can("vehicles.write") && !v.deleted_at ? `<button class="btn small" data-edit>Editar</button>` : ""}</div>
           <dl class="kv">${kv("Marca", x(v.brand))}${kv("Modelo", x(v.model))}${kv("Versión", x(v.version))}${kv("Año", v.year)}${kv("Km", v.km !== null ? L.num(v.km) : null)}${kv("Combustible", x(v.fuel))}${kv("Transmisión", x(v.transmission))}
           ${kv("Motor", x(v.engine))}${kv("Color", x(v.color))}${kv("Carrocería", x(v.body_type))}${kv("Puertas", v.doors)}${kv("Tracción", x(v.traction))}${kv("Condición", v.condition === "0km" ? "0 km" : "Usado")}
-          ${kv("Dominio", x(v.plate))}${kv("VIN / chasis", x(v.vin))}${kv("N° motor", x(v.engine_number))}${kv("Ubicación", x(v.location))}${kv("Ingreso", date(v.intake_date))}${kv("Responsable", x(v.assigned_user_name))}
+          ${kv("Dominio", x(v.plate))}${kv("VTV hasta", v.vtv_until ? `<span class="${v.vtv_until <= L.today(30) ? "warn-t" : ""}">${date(v.vtv_until)}</span>` : null)}${kv("Documentación pendiente", v.docs_pending ? `<span class="warn-t">${x(v.docs_pending)}</span>` : null)}${kv("VIN / chasis", x(v.vin))}${kv("N° motor", x(v.engine_number))}${kv("Ubicación", x(v.location))}${kv("Ingreso", date(v.intake_date))}${kv("Responsable", x(v.assigned_user_name))}
           ${kv("Origen", x(v.origin_label))}${v.owner ? kv(v.origin === "consignacion" ? "Consignante" : "Vendedor / titular anterior", `<a href="#/cliente/${v.owner.id}">${x(v.owner.name)}</a> ${x(v.owner.phone || "")}`) : ""}
           ${v.origin === "consignacion" ? kv("Consignación vence", date(v.consignment_until)) : ""}${kv("Garantía", x(v.warranty_info))}${kv("Destacado", v.featured ? "Sí" : "")}</dl></div>
           <div><div class="card"><h3>Descripción comercial</h3><p class="pre">${x(v.description || "Sin descripción.")}</p>${v.features.length ? `<div class="tags">${v.features.map(f => `<span>${x(f)}</span>`).join("")}</div>` : ""}</div>
