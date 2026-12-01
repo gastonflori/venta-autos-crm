@@ -1,0 +1,202 @@
+/* Vistas: agenda, tasaciones, reportes, actividad y configuración */
+"use strict";
+(function (L) {
+  const { x, fld, money, date, $, $$ } = L;
+
+  // ---------- Agenda ----------
+  L.views.agenda = async r => {
+    const st = r.q.status || "abiertas";
+    const d = await L.get("/api/tasks" + L.qs({ status: st, mine: r.q.mine, type: r.q.type }));
+    const today = L.today();
+    const groups = st === "abiertas" ? [["Vencidas", d.rows.filter(t => t.due_at && t.due_at.slice(0, 10) < today)], ["Hoy", d.rows.filter(t => t.due_at && t.due_at.slice(0, 10) === today)],
+      ["Próximas", d.rows.filter(t => t.due_at && t.due_at.slice(0, 10) > today)], ["Sin fecha", d.rows.filter(t => !t.due_at)]] : [["", d.rows]];
+    return `<div class="page wide"><div class="page-head"><h1>Agenda y tareas</h1><button class="btn" data-new>+ Tarea o cita</button></div>
+      <div class="chips">${[["abiertas", "Pendientes"], ["hecha", "Hechas"], ["todas", "Todas"]].map(([k, l]) => `<button class="chip ${st === k ? "on" : ""}" data-st="${k}">${l}</button>`).join("")}
+        <button class="chip ${r.q.mine ? "on" : ""}" data-mine>Solo mías</button>
+        <select id="ty" aria-label="Tipo"><option value="">Todos los tipos</option>${[["prueba_manejo", "Pruebas de manejo"], ["visita", "Visitas"], ["preparacion", "Preparación"], ["entrega", "Entregas"], ["llamada", "Llamadas"], ["documentacion", "Documentación"], ["posventa", "Posventa"]].map(([k, l]) => `<option value="${k}" ${r.q.type === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      ${groups.filter(g => g[1].length || st !== "abiertas").map(([t, rows]) => `${t ? `<h2 class="sec">${t} <small>${rows.length}</small></h2>` : ""}<div class="card">${L.tasksTable(rows)}</div>`).join("") || `<div class="empty">No hay tareas pendientes. 🎉</div>`}</div>`;
+  };
+  L.views.agenda.after = (m, r) => {
+    $("[data-new]", m).addEventListener("click", () => L.actions.newTask());
+    $$("[data-st]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: b.dataset.st })));
+    $("[data-mine]", m).addEventListener("click", () => L.setQuery({ mine: r.q.mine ? "" : "1" }));
+    $("#ty", m).addEventListener("change", e => L.setQuery({ type: e.target.value }));
+    L.bindTaskRows(m);
+  };
+
+  // ---------- Tasaciones ----------
+  L.views.tasaciones = async () => {
+    const d = await L.get("/api/appraisals"); L._apps = d.rows;
+    return `<div class="page wide"><div class="page-head"><h1>Tasaciones</h1><button class="btn" data-new>+ Nueva tasación</button></div>
+      <p class="muted small">Registrá las tasaciones de usados (compras o tomas en parte de pago). Los valores de mercado se cargan a mano: no hay consulta automática a guías de precios.</p>
+      ${L.table(d.rows, [{ l: "Fecha", f: a => date(a.created_at) }, { l: "Vehículo", f: a => `<strong>${x(a.brand)} ${x(a.model)}</strong> ${x(a.version || "")} ${a.year || ""}${L.demo(a)}<br><small>${a.km !== null ? L.num(a.km) + " km" : ""} ${x(a.plate || "")}</small>` },
+        { l: "Cliente", f: a => a.customer_id ? `<a href="#/cliente/${a.customer_id}">${x(a.customer_name)}</a>` : "—" }, { l: "Mercado", cls: "r", f: a => money(a.market_value, a.currency) }, { l: "Ofrecido", cls: "r", f: a => money(a.offered_value, a.currency) },
+        { l: "Venta esperada", cls: "r", f: a => money(a.expected_list_price, a.currency) }, { l: "Margen esperado", cls: "r", f: a => a.expected_list_price && a.offered_value ? money(a.expected_list_price - a.offered_value - (a.estimated_costs || 0), a.currency) : "—" },
+        { l: "Estado", f: a => L.badge(a.status) + (a.vehicle_code ? `<br><a href="#/vehiculo/${a.vehicle_id}">${x(a.vehicle_code)}</a>` : "") },
+        { l: "", f: a => a.status !== "convertida" ? `<button class="link small" data-edit="${a.id}">Editar</button> ${L.can("vehicles.write") && ["aceptada", "ofertada"].includes(a.status) ? `<button class="btn small" data-convert="${a.id}">Ingresar a stock</button>` : ""}` : "" }], { empty: "Sin tasaciones." })}</div>`;
+  };
+  const appForm = (a = {}) => L.formModal({ title: a.id ? "Editar tasación" : "Nueva tasación", wide: true, fields: `
+    ${a.customer_id ? `<input type="hidden" name="customer_id" value="${a.customer_id}"><p>Cliente: <b>${x(a.customer_name)}</b></p>` : L.customerPicker("customer_id", "Cliente (opcional)")}
+    <div class="grid3">${fld("brand", "Marca", a.brand, { required: true })}${fld("model", "Modelo", a.model, { required: true })}${fld("version", "Versión", a.version)}${fld("year", "Año", a.year, { type: "number" })}${fld("km", "Km", a.km, { type: "number" })}${fld("plate", "Dominio", a.plate)}
+    ${fld("currency", "Moneda", a.currency || "ARS", { type: "select", empty: false, options: ["ARS", "USD"] })}${fld("market_value", "Valor de mercado (referencia)", a.market_value, { type: "number" })}${fld("offered_value", "Valor ofrecido al cliente", a.offered_value, { type: "number" })}
+    ${fld("expected_list_price", "Precio de venta esperado", a.expected_list_price, { type: "number" })}${fld("estimated_costs", "Costos de preparación estimados", a.estimated_costs, { type: "number" })}
+    ${fld("status", "Estado", a.status || "pendiente", { type: "select", empty: false, options: [["pendiente", "Pendiente"], ["ofertada", "Ofertada"], ["aceptada", "Aceptada"], ["rechazada", "Rechazada"]] })}</div>
+    ${fld("condition_notes", "Estado de la unidad / observaciones", a.condition_notes, { type: "textarea", full: true })}`,
+    onOpen: f => L.bindPickers(f),
+    submit: async d => { const body = { ...d, customer_id: d.customer_id || undefined }; if (a.id) await L.put("/api/appraisals/" + a.id, body); else await L.post("/api/appraisals", body); L.toast("Tasación guardada"); L.render(); } });
+  L.views.tasaciones.after = m => {
+    $("[data-new]", m).addEventListener("click", () => appForm());
+    $$("[data-edit]", m).forEach(b => b.addEventListener("click", () => appForm(L._apps.find(a => a.id === Number(b.dataset.edit)))));
+    $$("[data-convert]", m).forEach(b => b.addEventListener("click", async () => {
+      if (!await L.confirm("Se creará la unidad en stock como compra propia, con el valor ofrecido como costo de adquisición. (Si la recibís como parte de pago de una venta, cargala desde la venta.)", { ok: "Ingresar a stock" })) return;
+      try { const r = await L.post(`/api/appraisals/${b.dataset.convert}/convert`); L.toast("Unidad ingresada"); location.hash = "#/vehiculo/" + r.vehicle_id; } catch (e) { L.fail(e); }
+    }));
+  };
+
+  // ---------- Reportes ----------
+  const REPORTS = [["ventas", "Ventas"], ["stock", "Stock y rotación"], ["caja", "Ingresos y egresos", "cash.read"], ["consultas", "Consultas y conversión"], ["comisiones", "Comisiones", "reports.financial"], ["preparacion", "Costos de preparación", "reports.financial"]];
+  L.views.reportes = async r => {
+    const name = r.q.r || "ventas";
+    const from = r.q.from || L.today().slice(0, 5) + "01-01", to = r.q.to || L.today();
+    const d = await L.get(`/api/reports/${name}` + L.qs({ from, to, seller_id: r.q.seller_id }));
+    const s = d.summary || {};
+    let sum = "";
+    if (name === "ventas") sum = `<div class="kpis sm">${Object.entries(s.by_currency || {}).map(([c, v]) => `<div class="kpi"><span>Ventas ${c}</span><strong>${v.count}</strong></div><div class="kpi"><span>Venta acordada</span><strong>${money(v.agreed, c)}</strong></div><div class="kpi"><span>Cobrado</span><strong>${money(v.collected, c)}</strong></div><div class="kpi"><span>Saldo</span><strong>${money(v.balance, c)}</strong></div>${v.margin !== undefined ? `<div class="kpi"><span>Ganancia</span><strong>${money(v.margin, c)}</strong></div>` : ""}`).join("")}
+        <div class="kpi"><span>Días promedio en stock</span><strong>${s.avg_days_to_sell ?? "—"}</strong></div></div>
+        <div class="cols2"><div class="card"><h3>Por marca</h3>${bars(s.by_brand)}</div><div class="card"><h3>Por vendedor</h3>${bars(s.by_seller)}</div></div>`;
+    if (name === "stock") sum = `<div class="kpis sm"><div class="kpi"><span>Unidades en stock</span><strong>${s.units}</strong></div><div class="kpi"><span>Días promedio</span><strong>${s.avg_days ?? "—"}</strong></div><div class="kpi"><span>Baja rotación</span><strong>${s.stale}</strong></div>${s.investment ? `<div class="kpi"><span>Inversión inmovilizada</span><strong>${L.moneyMap(s.investment)}</strong></div>` : ""}</div>`;
+    if (name === "caja") sum = `<div class="kpis sm">${Object.entries(s).map(([c, v]) => `<div class="kpi"><span>Ingresos ${c}</span><strong class="ok-t">${money(v.ingresos, c)}</strong></div><div class="kpi"><span>Egresos ${c}</span><strong class="neg">${money(v.egresos, c)}</strong></div><div class="kpi"><span>Neto ${c}</span><strong>${money(v.neto, c)}</strong></div>`).join("")}</div>`;
+    if (name === "consultas") sum = `<div class="kpis sm"><div class="kpi"><span>Consultas</span><strong>${s.total}</strong></div><div class="kpi"><span>Llegaron a visita</span><strong>${s.visits} <small>(${s.conv_visit}%)</small></strong></div><div class="kpi"><span>Reservaron</span><strong>${s.reservations} <small>(${s.conv_reservation}%)</small></strong></div><div class="kpi"><span>Compraron</span><strong>${s.sales} <small>(${s.conv_sale}%)</small></strong></div><div class="kpi"><span>Respuesta promedio</span><strong>${s.avg_response_hours !== null ? s.avg_response_hours + " h" : "—"}</strong></div></div>
+      <div class="cols2"><div class="card"><h3>Embudo</h3>${bars({ Consultas: s.total, Visitas: s.visits, Reservas: s.reservations, Ventas: s.sales })}</div><div class="card"><h3>Motivos de descarte</h3>${bars(s.lost_reasons)}</div></div>`;
+    const fmtCell = (row, c) => { const v = row[c[0]]; if (typeof v === "number" && /precio|price|total|amount|cost|margin|investment|preparation|collected|balance|paid|per_unit|final|list/i.test(c[0])) return money(v, row.currency || "ARS"); if (/date/.test(c[0])) return date(v); return x(v ?? "—"); };
+    return `<div class="page wide"><div class="page-head"><h1>Reportes</h1><a class="btn ghost" href="/api/reports/${name}${L.qs({ from, to, seller_id: r.q.seller_id, format: "csv" })}">Descargar CSV</a></div>
+      <nav class="tabs">${REPORTS.filter(z => !z[2] || L.can(z[2])).map(([k, l]) => `<a href="#/reportes?r=${k}&from=${from}&to=${to}" class="${name === k ? "on" : ""}">${l}</a>`).join("")}</nav>
+      <div class="filters-bar wrap">${name !== "stock" ? `<label>Desde <input type="date" id="rf" value="${from}"></label><label>Hasta <input type="date" id="rt" value="${to}"></label>` : ""}
+        ${name === "ventas" ? `<select id="rs" aria-label="Vendedor"><option value="">Todos los vendedores</option>${L.userOptions().map(([i, n]) => `<option value="${i}" ${String(r.q.seller_id) === String(i) ? "selected" : ""}>${x(n)}</option>`).join("")}</select>` : ""}</div>
+      ${sum}
+      <div class="card">${L.table(d.rows, d.columns.map(c => ({ l: c[1], cls: /price|total|amount|cost|margin|investment|preparation|collected|balance|paid|days|n$|units|count|per_unit|leads|conversion/.test(c[0]) ? "r" : "", f: row => fmtCell(row, c) })), { empty: "Sin datos para el período." })}</div>
+      <p class="muted small">Los importes se calculan con los mismos registros que ves en Stock, Ventas y Caja. "Ganancia" es un resultado de gestión: no es contabilidad oficial.</p></div>`;
+  };
+  const bars = obj => { const e = Object.entries(obj || {}).sort((a, b) => b[1] - a[1]); const max = Math.max(1, ...e.map(z => z[1])); return e.length ? `<div class="bars">${e.map(([k, v]) => `<div class="bar"><span>${x(k)}</span><div><i style="width:${Math.round(v / max * 100)}%"></i></div><b>${v}</b></div>`).join("")}</div>` : `<p class="muted">Sin datos.</p>`; };
+  L.views.reportes.after = (m, r) => {
+    const upd = () => L.setQuery({ from: $("#rf", m)?.value, to: $("#rt", m)?.value, seller_id: $("#rs", m)?.value });
+    ["#rf", "#rt", "#rs"].forEach(s => $(s, m)?.addEventListener("change", upd));
+  };
+
+  // ---------- Actividad ----------
+  L.views.actividad = async r => {
+    const d = await L.get("/api/audit" + L.qs({ q: r.q.q, user_id: r.q.user_id, entity: r.q.entity, from: r.q.from, to: r.q.to }));
+    const link = a => ({ vehicle: `#/vehiculo/${a.entity_id}`, sale: `#/venta/${a.entity_id}`, customer: `#/cliente/${a.entity_id}`, lead: `#/consultas?lead=${a.entity_id}` }[a.entity]);
+    return `<div class="page wide"><div class="page-head"><h1>Actividad y trazabilidad</h1></div>
+      <div class="filters-bar wrap"><input type="search" id="aq" placeholder="Buscar en la actividad" value="${x(r.q.q || "")}">
+        <select id="au"><option value="">Todos los usuarios</option>${L.userOptions().map(([i, n]) => `<option value="${i}" ${String(r.q.user_id) === String(i) ? "selected" : ""}>${x(n)}</option>`).join("")}</select>
+        <select id="ae"><option value="">Todo</option>${[["vehicle", "Vehículos"], ["sale", "Ventas"], ["movement", "Caja"], ["customer", "Clientes"], ["lead", "Consultas"], ["user", "Usuarios"], ["settings", "Configuración"]].map(([k, l]) => `<option value="${k}" ${r.q.entity === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <label>Desde <input type="date" id="af" value="${x(r.q.from || "")}"></label><label>Hasta <input type="date" id="at" value="${x(r.q.to || "")}"></label></div>
+      ${L.table(d.rows, [{ l: "Fecha", f: a => L.dt(a.at.replace("Z", "")) }, { l: "Usuario", f: a => x(a.user_name || "Sistema") }, { l: "Acción", f: a => `${link(a) ? `<a href="${link(a)}">` : ""}${x(a.summary || a.action)}${link(a) ? "</a>" : ""}` },
+        { l: "Detalle", f: a => a.changes ? `<small>${Object.entries(JSON.parse(a.changes)).map(([k, v]) => `${x(k)}: ${x(v[0] ?? "—")} → ${x(v[1] ?? "—")}`).join("<br>")}</small>` : "" }], { empty: "Sin actividad." })}
+      <p class="muted small">Se muestran los últimos 500 registros con los filtros aplicados. Las fechas están en hora UTC.</p></div>`;
+  };
+  L.views.actividad.after = m => {
+    let t; $("#aq", m).addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => L.setQuery({ q: e.target.value }), 400); });
+    [["#au", "user_id"], ["#ae", "entity"], ["#af", "from"], ["#at", "to"]].forEach(([s, k]) => $(s, m).addEventListener("change", e => L.setQuery({ [k]: e.target.value })));
+  };
+
+  // ---------- Configuración ----------
+  const CTABS = [["agencia", "Agencia"], ["sitio", "Sitio público"], ["comercial", "Parámetros"], ["listas", "Listas"], ["checklist", "Checklist de ingreso"], ["usuarios", "Usuarios"], ["respaldo", "Respaldo"], ["demo", "Datos de demostración"], ["integraciones", "Integraciones"]];
+  L.views.config = async r => {
+    if (!L.can("settings")) return `<div class="empty">Solo el administrador puede modificar la configuración.</div>`;
+    const tab = r.q.tab || "agencia";
+    const s = await L.get("/api/settings"); L._set = s;
+    let body = "";
+    const b = s.business;
+    if (tab === "agencia") body = `<form class="form card" data-key="business">
+      <div class="logo-row"><img src="${x(b.logo_url)}" alt="Logo" class="logo-prev"><label class="btn small ghost upl">Cambiar logo<input type="file" accept="image/png,image/jpeg,image/webp" data-logo hidden></label></div>
+      <div class="grid2">${fld("name", "Nombre comercial", b.name, { required: true })}${fld("legal_name", "Razón social / CUIT (para documentos)", b.legal_name)}
+      ${fld("tagline", "Frase / slogan", b.tagline)}${fld("address", "Dirección", b.address)}${fld("city", "Localidad", b.city)}${fld("phone", "Teléfono", b.phone, { type: "tel" })}
+      ${fld("whatsapp", "WhatsApp (formato internacional)", b.whatsapp, { ph: "+54 9 342 555 1234", hint: "Se usa en el botón de WhatsApp del sitio" })}${fld("email", "Email", b.email, { type: "email" })}
+      ${fld("hours", "Horarios", b.hours, { ph: "Lun a Vie 9 a 18 · Sáb 9 a 13" })}${fld("instagram", "Instagram (enlace)", b.instagram, { type: "url" })}${fld("facebook", "Facebook (enlace)", b.facebook, { type: "url" })}
+      ${fld("maps_url", "Enlace de Google Maps", b.maps_url, { type: "url" })}${fld("site_url", "Dominio del sitio (opcional)", b.site_url, { type: "url", hint: "Ej: https://www.lakemotors.com.ar — para enlaces y SEO" })}</div>
+      ${fld("about", "Texto institucional (Nosotros)", b.about, { type: "textarea", full: true, rows: 4 })}<div class="form-actions"><button class="btn">Guardar</button></div></form>`;
+    if (tab === "sitio") { const st = s.site; body = `<form class="form card" data-key="site"><div class="grid2">${fld("hero_title", "Título principal", st.hero_title)}${fld("hero_subtitle", "Subtítulo", st.hero_subtitle)}</div>
+      ${fld("show_prices", "Mostrar precios en el sitio", st.show_prices, { type: "checkbox" })}${fld("show_reserved", "Mostrar unidades reservadas (con la etiqueta Reservado)", st.show_reserved, { type: "checkbox" })}
+      ${fld("whatsapp_message", "Mensaje predeterminado de WhatsApp en la ficha", st.whatsapp_message, { full: true, hint: "{vehiculo} y {link} se reemplazan automáticamente" })}
+      ${fld("footer_note", "Nota legal al pie", st.footer_note, { full: true })}<div class="form-actions"><button class="btn">Guardar</button> <a class="btn ghost" href="/" target="_blank" rel="noopener">Ver sitio ↗</a></div>
+      <p class="muted small">Reglas de publicación: aparecen las unidades en estado "Publicado" (y "Reservado" si está activado). Al vender, la ficha muestra "Vendido" y deja de listarse. Nunca se publican costos, márgenes, precio mínimo, notas internas ni datos de clientes.</p></form>`; }
+    if (tab === "comercial") { const c = s.commercial; body = `<form class="form card" data-key="commercial"><div class="grid3">
+      ${fld("default_currency", "Moneda predeterminada", c.default_currency, { type: "select", empty: false, options: [["ARS", "Pesos"], ["USD", "Dólares"]] })}
+      ${fld("reservation_days", "Días de vigencia de una reserva", c.reservation_days, { type: "number", step: 1, min: 1 })}
+      ${fld("stale_days", "Días para considerar baja rotación", c.stale_days, { type: "number", step: 1, min: 7 })}
+      ${fld("lead_response_hours", "Horas máximas para responder una consulta", c.lead_response_hours, { type: "number", step: 1, min: 1 })}
+      ${fld("installment_alert_days", "Avisar cuotas que vencen en (días)", c.installment_alert_days, { type: "number", step: 1, min: 1 })}
+      ${fld("late_fee_pct_monthly", "Recargo por mora sugerido (% mensual)", c.late_fee_pct_monthly, { type: "number", min: 0, hint: "0 = sin recargo. Lo define la agencia." })}
+      ${fld("commission_base", "Base de comisión de vendedores", c.commission_base, { type: "select", empty: false, options: [["margen", "Sobre la ganancia de la venta"], ["precio", "Sobre el precio de venta"]] })}
+      ${fld("commission_default_pct", "Comisión predeterminada %", c.commission_default_pct, { type: "number", min: 0 })}
+      ${fld("consignment_default_commission_pct", "Comisión de consignación predeterminada %", c.consignment_default_commission_pct, { type: "number", min: 0 })}</div>
+      ${fld("locations", "Ubicaciones / sucursales (una por línea)", (c.locations || []).join("\n"), { type: "textarea", full: true, rows: 3 })}
+      <p class="muted small">El sistema no inventa tasas, recargos ni condiciones legales: todos los valores se definen acá o en cada operación.</p><div class="form-actions"><button class="btn">Guardar</button></div></form>`; }
+    if (tab === "listas") { const l = s.lists; const ta = (k, label) => fld(k, label + " (una por línea)", (l[k] || []).join("\n"), { type: "textarea", rows: 6 });
+      body = `<form class="form card" data-key="lists"><div class="grid2">${ta("expense_categories", "Categorías de gastos de unidades")}${ta("general_categories", "Categorías de ingresos/egresos generales")}${ta("payment_methods", "Medios de pago")}${ta("lead_sources", "Orígenes de consultas")}${ta("lost_reasons", "Motivos de descarte")}${ta("delivery_checklist", "Checklist de entrega (se crea en cada venta)")}</div>
+      ${ta("features", "Equipamiento sugerido")}<div class="form-actions"><button class="btn">Guardar</button></div></form>`; }
+    if (tab === "checklist") body = `<div class="card"><p class="muted">Ítems que se crean en cada inspección. Tipo: <b>manual</b> (dato cargado), <b>interna</b> (revisión de la agencia), <b>oficial</b> (organismo externo: exige N° de comprobante para darlo por verificado).</p>
+      <div id="ckl">${s.checklist.map(it => ckRow(it)).join("")}</div><button class="link" data-add-ck>+ Agregar ítem</button><div class="form-actions"><button class="btn" data-save-ck>Guardar checklist</button></div></div>`;
+    if (tab === "usuarios") { const u = await L.get("/api/users"); L._users = u.rows;
+      body = `<div class="card"><div class="card-head"><h3>Usuarios</h3><button class="btn small" data-new-user>+ Usuario</button></div>
+        ${L.table(u.rows, [{ l: "Nombre", f: z => `<strong>${x(z.name)}</strong>${z.email.endsWith("@demo.lake") ? ' <span class="badge demo">DEMO</span>' : ""}<br><small>${x(z.email)}</small>` }, { l: "Rol", f: z => x(L.meta.enums.roles[z.role] || z.role) }, { l: "Comisión", f: z => z.commission_pct !== null ? z.commission_pct + "%" : "—" }, { l: "Último ingreso", f: z => L.dt(z.last_login_at) }, { l: "Estado", f: z => z.active ? L.badge("Activo", "green") : L.badge("Inactivo", "gray") }, { l: "", f: z => `<button class="link small" data-edit-user="${z.id}">Editar</button>` }])}
+        <h4>Permisos por rol</h4><ul class="small"><li><b>Propietario / Administrador:</b> todo, incluida configuración, usuarios y respaldos.</li><li><b>Personal administrativo:</b> stock con costos, caja, cuotas, proveedores, reportes financieros y auditoría. No configura usuarios.</li><li><b>Vendedor:</b> stock sin costos ni precio mínimo, clientes, consultas propias, reservas y ventas propias. No ve caja ni márgenes.</li></ul>
+        <p class="muted small">Recuperación de acceso: el administrador restablece la contraseña desde "Editar" (el usuario debe cambiarla al ingresar). No hay recuperación por email porque no hay un servicio de correo configurado.</p></div>`; }
+    if (tab === "respaldo") { const bk = await L.get("/api/backups");
+      body = `<div class="card"><h3>Respaldo de la base de datos</h3><p>La base y las fotos se guardan en el volumen persistente de Railway (<code>/data</code>). Antes de cada migración estructural el sistema crea un respaldo automático.</p>
+        <div class="actions"><a class="btn" href="/api/backup">Descargar copia completa (.db)</a><button class="btn ghost" data-mkbk>Crear respaldo en el servidor</button><a class="btn ghost" href="/api/backup/legacy">Descargar datos de la versión anterior (JSON)</a></div>
+        <h4>Respaldos en el servidor</h4>${L.table(bk.rows, [{ l: "Archivo", k: "name" }, { l: "Fecha", f: z => new Date(z.at).toLocaleString("es-AR") }, { l: "Tamaño", cls: "r", f: z => Math.round(z.size / 1024) + " KB" }], { empty: "Sin respaldos." })}
+        <h4>Cómo restaurar</h4><ol class="small"><li>Descargá la copia .db.</li><li>En Railway, detené el servicio y reemplazá <code>/data/autos-crm.db</code> por la copia (renombrada a autos-crm.db).</li><li>Iniciá el servicio. Ver README → "Respaldo y recuperación".</li></ol>
+        <p class="muted small">Las fotos y documentos están en <code>/data/uploads</code>; Railway permite respaldar el volumen completo desde el panel del servicio (Backups).</p></div>`; }
+    if (tab === "demo") body = `<div class="card"><h3>Datos de demostración</h3>
+      <p>Cargan unidades, clientes, consultas, una reserva, una venta con usado en parte de pago y plan de cuotas, gastos y movimientos ficticios, todos marcados <span class="badge demo">DEMO</span>. También crean dos usuarios de prueba: <code>vendedor@demo.lake</code> y <code>administrativo@demo.lake</code> (contraseña <code>demo1234</code>).</p>
+      <p>Estado: ${s.demo.loaded ? L.badge("Cargados", "amber") : L.badge("No cargados", "gray")}</p>
+      <div class="actions">${s.demo.loaded ? `<button class="btn danger" data-demo-clear>Eliminar datos de demostración</button>` : `<button class="btn" data-demo-load>Cargar datos de demostración</button>`}</div>
+      <p class="muted small">Eliminar la demo borra solo los registros DEMO y desactiva los usuarios de prueba. Si alguna operación real usa un dato demo, no se borra nada y se avisa.</p></div>`;
+    if (tab === "integraciones") body = `<div class="card"><h3>Estado de integraciones</h3><table class="tbl"><thead><tr><th>Servicio</th><th>Estado</th><th>Detalle</th></tr></thead><tbody>
+      <tr><td>WhatsApp (botones y recordatorios)</td><td>${L.badge("Operativa", "green")}</td><td>Enlaces wa.me con el número configurado. No envía mensajes automáticos.</td></tr>
+      <tr><td>WhatsApp Business API (envío automático)</td><td>${L.badge("No configurada", "gray")}</td><td>Requiere cuenta de Meta Business y token. Idea investigada, no implementada.</td></tr>
+      <tr><td>Correo (avisos y recuperación de contraseña)</td><td>${L.badge("No configurada", "gray")}</td><td>Requiere un proveedor SMTP / API de email y sus credenciales.</td></tr>
+      <tr><td>Mercado Libre / portales de avisos</td><td>${L.badge("No configurada", "gray")}</td><td>Requiere aplicación registrada y autorización OAuth de la cuenta de la agencia. La publicación se gestiona manualmente; el catálogo se puede exportar en CSV.</td></tr>
+      <tr><td>DNRPA / informes de dominio, verificación policial, multas</td><td>${L.badge("Manual", "amber")}</td><td>No existe una integración automática: se registra el N° de informe y se adjunta el comprobante en la inspección.</td></tr>
+      <tr><td>Facturación electrónica (ARCA/AFIP)</td><td>${L.badge("No configurada", "gray")}</td><td>Los recibos del sistema son internos, no válidos como factura.</td></tr>
+      <tr><td>Medios de pago online</td><td>${L.badge("No configurada", "gray")}</td><td>Los cobros se registran manualmente en caja.</td></tr></tbody></table></div>`;
+    return `<div class="page"><div class="page-head"><h1>Configuración</h1></div><nav class="tabs">${CTABS.map(([k, l]) => `<a href="#/config?tab=${k}" class="${tab === k ? "on" : ""}">${l}</a>`).join("")}</nav>${body}</div>`;
+  };
+  const ckRow = (it = ["Otros", "", "interna"]) => `<div class="grid3 ck-row"><input value="${x(it[0])}" data-c="0" aria-label="Sección"><input value="${x(it[1])}" data-c="1" aria-label="Ítem"><div class="row"><select data-c="2" aria-label="Tipo">${["manual", "interna", "oficial"].map(z => `<option ${it[2] === z ? "selected" : ""}>${z}</option>`).join("")}</select><button class="icon-btn sm" data-rm aria-label="Quitar">✕</button></div></div>`;
+  L.views.config.after = m => {
+    const s = L._set;
+    $$("form[data-key]", m).forEach(f => f.addEventListener("submit", async e => {
+      e.preventDefault(); const key = f.dataset.key; let v = L.formData(f);
+      if (key === "lists") Object.keys(v).forEach(k => { v[k] = String(v[k]).split("\n").map(z => z.trim()).filter(Boolean); });
+      if (key === "commercial") v.locations = String(v.locations).split("\n").map(z => z.trim()).filter(Boolean);
+      try { await L.put("/api/settings/" + key, { value: v }); await L.reloadMeta(); L.toast("Configuración guardada"); L.render(); } catch (ex) { L.fail(ex); }
+    }));
+    $("[data-logo]", m)?.addEventListener("change", async e => { try { const img = await L.resizeImage(e.target.files[0], 512, 0.9); await L.post("/api/settings/logo", { data: img.data }); await L.reloadMeta(); L.toast("Logo actualizado"); location.reload(); } catch (ex) { L.fail(ex); } });
+    $("[data-add-ck]", m)?.addEventListener("click", () => $("#ckl", m).insertAdjacentHTML("beforeend", ckRow()));
+    $("#ckl", m)?.addEventListener("click", e => { if (e.target.closest("[data-rm]")) e.target.closest(".ck-row").remove(); });
+    $("[data-save-ck]", m)?.addEventListener("click", async () => {
+      const value = $$(".ck-row", m).map(r => [0, 1, 2].map(i => $(`[data-c="${i}"]`, r).value.trim())).filter(r => r[1]);
+      try { await L.put("/api/settings/checklist", { value }); L.toast("Checklist guardado. Se aplica a las nuevas inspecciones."); } catch (ex) { L.fail(ex); }
+    });
+    const userForm = (u = {}) => L.formModal({ title: u.id ? "Editar usuario" : "Nuevo usuario", fields: `<div class="grid2">${fld("name", "Nombre", u.name, { required: true })}${u.id ? `<p>Email: <b>${x(u.email)}</b></p>` : fld("email", "Email (usuario)", "", { type: "email", required: true })}
+      ${fld("role", "Rol", u.role || "vendedor", { type: "select", empty: false, options: Object.entries(L.meta.enums.roles) })}${fld("phone", "Teléfono", u.phone, { type: "tel" })}${fld("commission_pct", "Comisión %", u.commission_pct, { type: "number", min: 0 })}
+      ${fld("password", u.id ? "Nueva contraseña (dejar vacío para no cambiar)" : "Contraseña inicial", "", { type: "password", required: !u.id, ac: "new-password", hint: "Mínimo 8 caracteres. Deberá cambiarla al ingresar." })}
+      ${u.id ? fld("active", "Usuario activo", u.active, { type: "checkbox" }) : ""}</div>`,
+      submit: async d => { if (!d.password) delete d.password; if (u.id) await L.put("/api/users/" + u.id, d); else await L.post("/api/users", d); await L.reloadMeta(); L.toast("Usuario guardado"); L.render(); } });
+    $("[data-new-user]", m)?.addEventListener("click", () => userForm());
+    $$("[data-edit-user]", m).forEach(b => b.addEventListener("click", () => userForm(L._users.find(u => u.id === Number(b.dataset.editUser)))));
+    $("[data-mkbk]", m)?.addEventListener("click", () => L.post("/api/backups").then(r => { L.toast("Respaldo creado: " + r.name); L.render(); }, L.fail));
+    $("[data-demo-load]", m)?.addEventListener("click", async () => {
+      if (!await L.confirm("Se cargarán datos ficticios marcados como DEMO, visibles también en el sitio público hasta que los elimines.", { ok: "Cargar demo" })) return;
+      try { await L.post("/api/demo/load"); await L.reloadMeta(); L.toast("Datos de demostración cargados"); location.reload(); } catch (ex) { L.fail(ex); }
+    });
+    $("[data-demo-clear]", m)?.addEventListener("click", async () => {
+      if (!await L.confirm("Se eliminarán TODOS los registros DEMO (unidades, fotos, clientes, operaciones y movimientos de prueba). Los datos reales no se tocan.", { danger: true, ok: "Eliminar demo" })) return;
+      try { const r = await L.post("/api/demo/clear"); await L.reloadMeta(); L.toast(`Demo eliminada: ${r.removed.vehicles} unidades, ${r.removed.customers} clientes`); location.reload(); } catch (ex) { L.fail(ex); }
+    });
+    void s;
+  };
+})(window.L);

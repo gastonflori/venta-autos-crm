@@ -1,378 +1,236 @@
+"use strict";
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { DatabaseSync } = require("node:sqlite");
+const { openDatabase, migrate } = require("./src/db");
+const U = require("./src/util");
+const { can, permsFor } = require("./src/config");
 
-const root = path.resolve(__dirname);
-const dataDirectory = process.env.DATA_DIR || root;
-fs.mkdirSync(dataDirectory, { recursive: true });
+const ROOT = __dirname;
+const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, "data-local");
+const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
+const BACKUP_DIR = path.join(DATA_DIR, "backups");
+const PORT = Number(process.env.PORT || 4174);
+const PROD = process.env.NODE_ENV === "production";
+const SESSION_DAYS = 14;
 
-const databasePath = path.join(dataDirectory, "autos-crm.db");
-const database = new DatabaseSync(databasePath);
-const port = Number(process.env.PORT || 4174);
-const sessionDays = 14;
+function createApp({ dataDir = DATA_DIR, quiet = false } = {}) {
+  const log = quiet ? () => {} : console.log;
+  const db = openDatabase(dataDir);
+  migrate(db, { backupDir: path.join(dataDir, "backups"), log });
+  const uploadDir = path.join(dataDir, "uploads");
+  fs.mkdirSync(path.join(uploadDir, "public"), { recursive: true });
+  fs.mkdirSync(path.join(uploadDir, "private"), { recursive: true });
 
-const contentTypes = {
-  ".html": "text/html; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".json": "application/json; charset=utf-8"
-};
-
-const seedState = {
-  vehicles: [
-    { id: "v1", dominio: "AE482QL", marca: "Toyota", modelo: "Corolla XEI", anio: 2022, km: 38000, precio: 24400000, estado: "Disponible", ubicacion: "Showroom", margen: 2100000 },
-    { id: "v2", dominio: "AF113YD", marca: "Volkswagen", modelo: "Amarok Highline", anio: 2021, km: 61500, precio: 32600000, estado: "Reservado", ubicacion: "Gestoria", margen: 2800000 },
-    { id: "v3", dominio: "AD909LP", marca: "Fiat", modelo: "Cronos Precision", anio: 2023, km: 19000, precio: 18100000, estado: "Publicado", ubicacion: "Playa", margen: 1700000 },
-    { id: "v4", dominio: "AC640MN", marca: "Ford", modelo: "Ranger XLS", anio: 2020, km: 82000, precio: 29800000, estado: "Preparacion", ubicacion: "Taller", margen: 1900000 }
-  ],
-  clients: [
-    { id: "c1", nombre: "Martina Quiroga", telefono: "+54 9 11 6042-9120", email: "martinaq@mail.com", interes: "Corolla XEI", origen: "WhatsApp", estado: "Caliente" },
-    { id: "c2", nombre: "Sergio Calvo", telefono: "+54 9 351 244-0098", email: "sergio.calvo@mail.com", interes: "Amarok", origen: "MercadoLibre", estado: "Seguimiento" },
-    { id: "c3", nombre: "Ana Rivas", telefono: "+54 9 341 702-1181", email: "ana.rivas@mail.com", interes: "Cronos", origen: "Instagram", estado: "Nuevo" }
-  ],
-  sales: [
-    { id: "s1", cliente: "Martina Quiroga", vehiculo: "Toyota Corolla XEI", etapa: "Contacto", monto: 24400000, vendedor: "Gaston", proximo: "Hoy 17:00" },
-    { id: "s2", cliente: "Sergio Calvo", vehiculo: "Volkswagen Amarok", etapa: "Tasacion", monto: 32600000, vendedor: "Mica", proximo: "Manana 10:30" },
-    { id: "s3", cliente: "Ana Rivas", vehiculo: "Fiat Cronos", etapa: "Reserva", monto: 18100000, vendedor: "Gaston", proximo: "Jue 12:00" },
-    { id: "s4", cliente: "Nicolas Paz", vehiculo: "Ford Ranger", etapa: "Cierre", monto: 29800000, vendedor: "Leo", proximo: "Vie 16:00" }
-  ],
-  paperwork: [
-    { id: "g1", tramite: "08 + denuncia venta", cliente: "Ana Rivas", vehiculo: "Fiat Cronos", estado: "Pendiente", vence: "2026-07-02" },
-    { id: "g2", tramite: "Transferencia", cliente: "Sergio Calvo", vehiculo: "Amarok Highline", estado: "En curso", vence: "2026-07-05" },
-    { id: "g3", tramite: "Prenda", cliente: "Martina Quiroga", vehiculo: "Toyota Corolla", estado: "Listo", vence: "2026-06-30" }
-  ],
-  finance: [
-    { id: "f1", concepto: "Reserva Corolla", tipo: "Ingreso", monto: 500000, fecha: "2026-06-29", estado: "Confirmado" },
-    { id: "f2", concepto: "Service Ranger", tipo: "Egreso", monto: 280000, fecha: "2026-06-28", estado: "Pagado" },
-    { id: "f3", concepto: "Publicidad junio", tipo: "Egreso", monto: 145000, fecha: "2026-06-26", estado: "Pendiente" },
-    { id: "f4", concepto: "Sena Amarok", tipo: "Ingreso", monto: 850000, fecha: "2026-06-25", estado: "Confirmado" }
-  ],
-  messages: [
-    { id: "w1", cliente: "Martina Quiroga", plantilla: "Seguimiento test drive", estado: "Listo para enviar", hora: "15:20" },
-    { id: "w2", cliente: "Sergio Calvo", plantilla: "Documentacion reserva", estado: "Programado", hora: "18:00" },
-    { id: "w3", cliente: "Ana Rivas", plantilla: "Gracias por tu consulta", estado: "Enviado", hora: "11:08" }
-  ],
-  calendar: [
-    { id: "cal1", fecha: "2026-06-29", hora: "17:00", tipo: "Test drive", titulo: "Prueba Corolla XEI", cliente: "Martina Quiroga", vehiculo: "Toyota Corolla XEI", vendedor: "Gaston", estado: "Confirmado", notas: "Trae registro y DNI. Salida desde showroom." },
-    { id: "cal2", fecha: "2026-06-30", hora: "10:30", tipo: "Tasacion", titulo: "Tasacion usado en parte de pago", cliente: "Sergio Calvo", vehiculo: "Volkswagen Amarok", vendedor: "Mica", estado: "Pendiente", notas: "Revisar cubiertas, service y papeles." },
-    { id: "cal3", fecha: "2026-07-02", hora: "12:00", tipo: "Gestoria", titulo: "Vence 08 + denuncia venta", cliente: "Ana Rivas", vehiculo: "Fiat Cronos Precision", vendedor: "Leo", estado: "Pendiente", notas: "Enviar recordatorio a cliente." },
-    { id: "cal4", fecha: "2026-07-03", hora: "16:00", tipo: "Entrega", titulo: "Entrega Ranger XLS", cliente: "Nicolas Paz", vehiculo: "Ford Ranger XLS", vendedor: "Gaston", estado: "Programado", notas: "Confirmar transferencia antes de entregar." }
-  ],
-  audit: [
-    "Sesion iniciada en Lake Motors CRM",
-    "Reserva cargada para Toyota Corolla",
-    "Nuevo cliente desde WhatsApp",
-    "Tramite de transferencia actualizado"
-  ],
-  settings: {
-    businessName: "Lake Motors",
-    ownerName: "",
-    phone: "",
-    email: "",
-    address: "",
-    currency: "ARS",
-    logoDataUrl: ""
+  // Admin inicial (solo si no existe ningún usuario). La contraseña no se imprime en logs.
+  if (!db.prepare("SELECT id FROM users LIMIT 1").get()) {
+    const email = (process.env.BOOTSTRAP_ADMIN_EMAIL || "admin@autos.app").trim().toLowerCase();
+    const password = process.env.BOOTSTRAP_ADMIN_PASSWORD || "admin1234";
+    db.prepare("INSERT INTO users (name, email, password_hash, role, active, created_at, must_change_password) VALUES (?, ?, ?, 'admin', 1, ?, ?)")
+      .run(process.env.BOOTSTRAP_ADMIN_NAME || "Administrador", email, U.hashPassword(password), U.nowIso(), process.env.BOOTSTRAP_ADMIN_PASSWORD ? 0 : 1);
+    log(`[auth] Usuario administrador inicial creado: ${email}`);
   }
-};
 
-const sectionDefaults = {
-  calendarItems: [{ id: "cal-1", fecha: "2026-06-30", hora: "10:30", tipo: "Test drive", cliente: "Martina Quiroga", vehiculo: "Toyota Corolla XEI", estado: "Programado" }],
-  alerts: [{ id: "al-1", titulo: "Transferencia por vencer", prioridad: "Alta", area: "Gestoria", vence: "2026-07-02", estado: "Pendiente" }],
-  quotes: [{ id: "co-1", cliente: "Ana Rivas", vehiculo: "Fiat Cronos Precision", monto: 18100000, moneda: "ARS", estado: "Enviada", fecha: "2026-06-29" }],
-  files: [{ id: "ex-1", numero: "EXP-1001", cliente: "Sergio Calvo", vehiculo: "Amarok Highline", tramite: "Transferencia", estado: "En curso", responsable: "Gestoria" }],
-  claims: [{ id: "re-1", cliente: "Nicolas Paz", motivo: "Detalle postventa", canal: "WhatsApp", prioridad: "Media", estado: "Abierto", proximo: "Llamar hoy" }],
-  treasury: [{ id: "te-1", cuenta: "Caja principal", tipo: "Ingreso", monto: 850000, moneda: "ARS", fecha: "2026-06-29", estado: "Confirmado" }],
-  consignments: [{ id: "cs-1", titular: "Laura Gomez", vehiculo: "Peugeot 208", precioPretendido: 17500000, comision: 900000, estado: "Activa", vence: "2026-07-20" }],
-  orders: [{ id: "pe-1", cliente: "Marcos Diaz", telefono: "+54 11 5555 5555", marca: "Toyota", modelo: "Hilux", anioDesde: 2020, anioHasta: 2024, presupuesto: 38000000, moneda: "ARS", vendedor: "Gastoonfloori", estado: "Activo", notas: "Busca Hilux 4x4, buen estado, preferentemente blanca o gris." }],
-  settlements: [{ id: "li-1", beneficiario: "Gaston", concepto: "Comision Corolla", monto: 320000, fecha: "2026-06-29", estado: "Pendiente" }],
-  tickets: [{ id: "in-1", dominio: "AE482QL", detalle: "Patente municipal", monto: 42000, vence: "2026-07-10", estado: "Revisar" }],
-  reports: [{ id: "rp-1", nombre: "Ventas junio", periodo: "2026-06", indicador: "Operaciones", valor: "4", estado: "Disponible" }],
-  conversations: [{ id: "cv-1", cliente: "Martina Quiroga", canal: "WhatsApp", ultimoMensaje: "Coordinar test drive", responsable: "Gaston", estado: "Abierta" }],
-  emails: [{ id: "em-1", para: "sergio.calvo@mail.com", asunto: "Documentacion de reserva", plantilla: "Reserva", estado: "Pendiente", fecha: "2026-06-29" }],
-  mySales: [{ id: "mv-1", cliente: "Martina Quiroga", vehiculo: "Toyota Corolla XEI", etapa: "Contacto", monto: 24400000, proximo: "Hoy 17:00" }],
-  afterSales: [{ id: "pv-1", cliente: "Nicolas Paz", vehiculo: "Ford Ranger", entrega: "2026-06-20", control: "7 dias", estado: "Llamar" }],
-  commissions: [{ id: "mc-1", operacion: "Corolla XEI", cliente: "Martina Quiroga", monto: 320000, estado: "Pendiente", fecha: "2026-06-29" }],
-  collections: [{ id: "cb-1", cliente: "Sergio Calvo", concepto: "Sena Amarok", monto: 850000, vence: "2026-06-30", estado: "Confirmado" }],
-  suggestions: [{ id: "su-1", titulo: "Automatizar recordatorios", area: "Ventas", detalle: "Avisos por WhatsApp", autor: "Equipo", estado: "Nueva" }],
-  authorizations: [{ id: "au-1", solicitud: "Descuento especial", solicitante: "Mica", monto: 250000, prioridad: "Alta", estado: "Pendiente" }],
-  sleepingLeads: [{ id: "do-1", cliente: "Ana Rivas", interes: "Cronos", ultimoContacto: "2026-06-20", dias: 9, accion: "Reactivar" }],
-  workspace: [{ id: "me-1", tarea: "Revisar documentacion Amarok", prioridad: "Alta", vence: "2026-06-30", estado: "Pendiente" }],
-  wishlist: [{ id: "wi-1", cliente: "Marcos Diaz", vehiculo: "Hilux 4x4", presupuesto: 38000000, match: "Sin match", estado: "Activo" }],
-  nps: [{ id: "np-1", cliente: "Nicolas Paz", puntaje: 9, comentario: "Muy buena atencion", fecha: "2026-06-28", estado: "Recibida" }],
-  trash: [{ id: "pa-1", origen: "Clientes", detalle: "Lead duplicado", eliminadoPor: "Administrador", fecha: "2026-06-28" }],
-  phones: [{ id: "tf-1", nombre: "Gestoria", area: "Tramites", telefono: "+54 9 11 5555-1000", email: "gestoria@sote.auto", notas: "Horario comercial" }],
-  opportunities: [{ id: "op-1", cliente: "Laura Gomez", interes: "Consignar Peugeot 208", probabilidad: "Media", monto: 17500000, estado: "Abierta" }],
-  workshop: [{ id: "ta-1", vehiculo: "Ford Ranger XLS", trabajo: "Service y lavado", responsable: "Taller", costo: 280000, estado: "En proceso" }]
-};
+  const app = { db, dataDir, uploadDir, routes: [], log };
+  app.route = (method, pattern, opts, handler) => {
+    if (typeof opts === "function") { handler = opts; opts = {}; }
+    const keys = [];
+    const re = new RegExp("^" + pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return "([^/]+)"; }) + "$");
+    app.routes.push({ method, re, keys, opts, handler });
+  };
 
-function normalizeState(value) {
-  const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-  const normalized = { ...seedState, ...source };
-  for (const key of ["vehicles", "clients", "sales", "paperwork", "finance", "messages", "calendar", "audit"]) {
-    normalized[key] = Array.isArray(source[key]) ? source[key] : seedState[key];
-  }
-  normalized.settings = { ...seedState.settings, ...(source.settings && typeof source.settings === "object" ? source.settings : {}) };
-  for (const [key, rows] of Object.entries(sectionDefaults)) {
-    if (!Array.isArray(source[key]) || (!normalized.settings.sectionsSeeded && source[key].length === 0)) {
-      normalized[key] = rows;
+  require("./src/api")(app);
+  require("./src/api-ops")(app);
+  const site = require("./src/site")(app);
+
+  app.handler = async (req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    const pathname = decodeURIComponent(url.pathname);
+    securityHeaders(res, pathname);
+    try {
+      if (pathname.startsWith("/api/")) return await handleApi(app, req, res, pathname, url);
+      if (pathname.startsWith("/media/")) return serveMedia(app, res, pathname);
+      if (pathname === "/panel" || pathname.startsWith("/panel/")) return serveStatic(res, pathname === "/panel" || pathname === "/panel/" ? "/panel/index.html" : pathname, "panel");
+      if (pathname.startsWith("/assets/")) return serveStatic(res, pathname, "assets");
+      if (pathname === "/data/vehiculos-ar.json") return serveStatic(res, pathname, "data");
+      return await site.handle(req, res, pathname, url);
+    } catch (e) {
+      if (!(e instanceof U.HttpError)) console.error("[error]", req.method, pathname, e);
+      if (!res.headersSent) {
+        res.writeHead(e.status || 500, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end(e.status ? e.message : "Error interno");
+      }
     }
+  };
+  return app;
+}
+
+function securityHeaders(res, pathname) {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Permissions-Policy", "camera=(self), geolocation=()");
+  if (PROD) res.setHeader("Strict-Transport-Security", "max-age=31536000");
+  if (pathname.startsWith("/panel")) {
+    res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
   }
-  normalized.orders = (normalized.orders || []).map(order => ({
-    telefono: "",
-    anioDesde: "",
-    anioHasta: "",
-    moneda: "ARS",
-    vendedor: "Gastoonfloori",
-    notas: "",
-    ...order
-  }));
-  if (!normalized.settings.sectionsSeeded) normalized.settings.sectionsSeeded = true;
-  if (!normalized.settings.calendarSeeded && (!Array.isArray(source.calendar) || source.calendar.length === 0)) {
-    normalized.calendar = seedState.calendar;
-    normalized.settings.calendarSeeded = true;
-  }
-  return normalized;
 }
 
-database.exec(`
-  CREATE TABLE IF NOT EXISTS app_state (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    data TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    password_hash TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'jefe',
-    active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS sessions (
-    token_hash TEXT PRIMARY KEY,
-    user_id INTEGER NOT NULL,
-    expires_at TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-  );
-`);
-
-if (!database.prepare("SELECT id FROM app_state WHERE id = 1").get()) {
-  database.prepare("INSERT INTO app_state (id, data, updated_at) VALUES (1, ?, ?)").run(JSON.stringify(seedState), new Date().toISOString());
-}
-
-if (!database.prepare("SELECT id FROM users LIMIT 1").get()) {
-  const email = (process.env.BOOTSTRAP_ADMIN_EMAIL || "admin@autos.app").trim().toLowerCase();
-  const password = process.env.BOOTSTRAP_ADMIN_PASSWORD || "admin1234";
-  const name = process.env.BOOTSTRAP_ADMIN_NAME || "Administrador";
-  database.prepare("INSERT INTO users (name, email, password_hash, role, active, created_at) VALUES (?, ?, ?, 'jefe', 1, ?)").run(
-    name,
-    email,
-    hashPassword(password),
-    new Date().toISOString()
-  );
-  console.log(`[AUTOS CRM] Admin inicial: ${email} / ${password}`);
-}
-
-function hashPassword(password) {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const hash = crypto.scryptSync(String(password), salt, 64).toString("hex");
-  return `${salt}:${hash}`;
-}
-
-function verifyPassword(password, stored) {
-  const [salt, hash] = String(stored || "").split(":");
-  if (!salt || !hash) return false;
-  const candidate = crypto.scryptSync(String(password), salt, 64);
-  return crypto.timingSafeEqual(Buffer.from(hash, "hex"), candidate);
-}
-
-function tokenHash(token) {
-  return crypto.createHash("sha256").update(token).digest("hex");
-}
-
+// ---------- Sesiones ----------
 function parseCookies(req) {
-  return Object.fromEntries(String(req.headers.cookie || "").split(";").map(part => {
-    const index = part.indexOf("=");
-    if (index === -1) return null;
-    return [part.slice(0, index).trim(), decodeURIComponent(part.slice(index + 1))];
-  }).filter(Boolean));
+  const out = {};
+  for (const part of String(req.headers.cookie || "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0) try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1)); } catch {}
+  }
+  return out;
 }
-
-function sessionCookie(token, expiresAt) {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return `autos_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Expires=${new Date(expiresAt).toUTCString()}${secure}`;
-}
-
-function clearSessionCookie() {
-  return "autos_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0";
-}
-
-function currentUser(req) {
+function currentUser(db, req) {
   const token = parseCookies(req).autos_session;
   if (!token) return null;
-  return database.prepare(`
-    SELECT users.id, users.name, users.email, users.role
+  return db.prepare(`SELECT users.id, users.name, users.email, users.role, users.phone, users.commission_pct, users.must_change_password
     FROM sessions JOIN users ON users.id = sessions.user_id
-    WHERE sessions.token_hash = ? AND sessions.expires_at > ? AND users.active = 1
-  `).get(tokenHash(token), new Date().toISOString()) || null;
+    WHERE sessions.token_hash = ? AND sessions.expires_at > ? AND users.active = 1`).get(U.tokenHash(token), U.nowIso()) || null;
+}
+function sessionCookie(token, expiresAt) {
+  return `autos_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Expires=${new Date(expiresAt).toUTCString()}${PROD ? "; Secure" : ""}`;
 }
 
-function publicUser(user) {
-  return user ? { id: user.id, name: user.name, email: user.email, role: user.role } : null;
-}
-
-function requireUser(req, res) {
-  const user = currentUser(req);
-  if (!user) {
-    sendJson(res, 401, { error: "No autorizado" });
-    return null;
-  }
-  return user;
-}
-
-function readState() {
-  const row = database.prepare("SELECT data FROM app_state WHERE id = 1").get();
-  try {
-    return normalizeState(JSON.parse(row?.data || "{}"));
-  } catch {
-    return normalizeState(seedState);
-  }
-}
-
-function writeState(state) {
-  database.prepare("UPDATE app_state SET data = ?, updated_at = ? WHERE id = 1").run(JSON.stringify(normalizeState(state)), new Date().toISOString());
-}
-
-function sendJson(res, status, data, headers = {}) {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...headers });
-  res.end(JSON.stringify(data));
-}
-
-function readJson(req) {
+function readBody(req, limit = 25 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
-    let raw = "";
-    req.on("data", chunk => {
-      raw += chunk;
-      if (raw.length > 10 * 1024 * 1024) {
-        reject(new Error("Payload demasiado grande"));
-        req.destroy();
-      }
+    const chunks = []; let size = 0;
+    req.on("data", c => {
+      size += c.length;
+      if (size > limit) { reject(new U.HttpError(413, "El envío supera el tamaño máximo permitido")); req.destroy(); return; }
+      chunks.push(c);
     });
-    req.on("end", () => {
-      try {
-        resolve(raw ? JSON.parse(raw) : {});
-      } catch {
-        reject(new Error("JSON invalido"));
-      }
-    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
   });
 }
 
-async function handleApi(req, res, pathname) {
-  if (pathname === "/api/health") {
-    return sendJson(res, 200, { ok: true, app: "venta-autos-crm", database: databasePath });
+const loginHits = new Map();
+function rateLimit(key, max, windowMs) {
+  const now = Date.now();
+  const e = loginHits.get(key) || { n: 0, t: now };
+  if (now - e.t > windowMs) { e.n = 0; e.t = now; }
+  e.n++; loginHits.set(key, e);
+  if (loginHits.size > 5000) loginHits.clear();
+  return e.n <= max;
+}
+const clientIp = req => String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+
+async function handleApi(app, req, res, pathname, url) {
+  const { db } = app;
+  const send = (status, data, headers = {}) => {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
+    res.end(JSON.stringify(data));
+  };
+  const method = req.method;
+  // Protección CSRF: las mutaciones del panel deben venir con JSON y cabecera propia.
+  const mutating = !["GET", "HEAD"].includes(method);
+  if (mutating && !pathname.startsWith("/api/public/") && req.headers["x-requested-with"] !== "lake-panel") {
+    return send(403, { error: "Solicitud rechazada" });
   }
 
-  if (pathname === "/api/auth/me") {
-    return sendJson(res, 200, { user: publicUser(currentUser(req)) });
-  }
+  try {
+    if (pathname === "/api/health") {
+      let dbOk = true; try { db.prepare("SELECT 1").get(); } catch { dbOk = false; }
+      return send(dbOk ? 200 : 500, { ok: dbOk, app: "lake-motors", version: 2 });
+    }
+    if (pathname === "/api/auth/login" && method === "POST") {
+      const ip = clientIp(req);
+      if (!rateLimit("ip:" + ip, 20, 15 * 60000)) return send(429, { error: "Demasiados intentos. Probá de nuevo en unos minutos." });
+      const body = JSON.parse(await readBody(req, 10000) || "{}");
+      const email = String(body.email || "").trim().toLowerCase();
+      if (!rateLimit("u:" + email, 8, 15 * 60000)) return send(429, { error: "Demasiados intentos para este usuario. Esperá 15 minutos." });
+      const user = db.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE AND active = 1").get(email);
+      if (!user || !U.verifyPassword(String(body.password || ""), user.password_hash)) return send(401, { error: "Email o contraseña incorrectos" });
+      const token = crypto.randomBytes(32).toString("hex");
+      const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString();
+      db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(U.nowIso());
+      db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)").run(U.tokenHash(token), user.id, expiresAt, U.nowIso());
+      db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").run(U.nowIso(), user.id);
+      db.prepare("INSERT INTO audit_log (at, user_id, user_name, entity, entity_id, action, summary) VALUES (?, ?, ?, 'user', ?, 'login', 'Inicio de sesión')").run(U.nowIso(), user.id, user.name, user.id);
+      return send(200, { user: { id: user.id, name: user.name, email: user.email, role: user.role, must_change_password: !!user.must_change_password, perms: permsFor(user) } }, { "Set-Cookie": sessionCookie(token, expiresAt) });
+    }
+    if (pathname === "/api/auth/logout" && method === "POST") {
+      const token = parseCookies(req).autos_session;
+      if (token) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(U.tokenHash(token));
+      return send(200, { ok: true }, { "Set-Cookie": "autos_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" });
+    }
 
-  if (pathname === "/api/public-config") {
-    const settings = readState().settings || {};
-    return sendJson(res, 200, {
-      businessName: settings.businessName || "",
-      logoDataUrl: settings.logoDataUrl || ""
-    });
+    for (const r of app.routes) {
+      if (r.method !== method) continue;
+      const m = pathname.match(r.re);
+      if (!m) continue;
+      const params = Object.fromEntries(r.keys.map((k, i) => [k, m[i + 1]]));
+      const user = currentUser(db, req);
+      if (!r.opts.public) {
+        if (!user) return send(401, { error: "Tu sesión expiró. Volvé a iniciar sesión." });
+        if (r.opts.perm && !can(user, r.opts.perm)) return send(403, { error: "No tenés permiso para esta acción" });
+      }
+      if (r.opts.public && r.opts.rate && !rateLimit(`${pathname}:${clientIp(req)}`, r.opts.rate, 3600000)) {
+        return send(429, { error: "Demasiadas solicitudes. Probá más tarde." });
+      }
+      let body = {};
+      if (mutating) {
+        const raw = await readBody(req, r.opts.bodyLimit || 1024 * 1024);
+        if (raw) { try { body = JSON.parse(raw); } catch { return send(400, { error: "Datos inválidos" }); } }
+      }
+      const query = Object.fromEntries(url.searchParams);
+      const ctx = { app, db, req, res, user, params, query, body, ip: clientIp(req), can: p => can(user, p) };
+      const out = await r.handler(ctx);
+      if (res.headersSent) return;
+      return send(out && out.__status ? out.__status : 200, out === undefined ? { ok: true } : out);
+    }
+    return send(404, { error: "Ruta de API no encontrada" });
+  } catch (e) {
+    if (e instanceof U.HttpError) return send(e.status, { error: e.message, details: e.details });
+    if (/UNIQUE constraint failed: vehicles\.plate|ux_vehicles_plate/.test(e.message)) return send(409, { error: "Ya existe un vehículo activo con ese dominio" });
+    if (/ux_vehicles_vin/.test(e.message)) return send(409, { error: "Ya existe un vehículo activo con ese VIN / chasis" });
+    if (/ux_sale_active_vehicle/.test(e.message)) return send(409, { error: "Este vehículo ya tiene una venta activa" });
+    if (/ux_reservation_active/.test(e.message)) return send(409, { error: "Este vehículo ya tiene una reserva activa" });
+    console.error("[api error]", method, pathname, e);
+    return send(500, { error: "Error interno del servidor. El problema quedó registrado." });
   }
-
-  if (pathname === "/api/auth/login" && req.method === "POST") {
-    const body = await readJson(req);
-    const email = String(body.email || "").trim().toLowerCase();
-    const password = String(body.password || "");
-    const user = database.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE AND active = 1").get(email);
-    if (!user || !verifyPassword(password, user.password_hash)) return sendJson(res, 401, { error: "Credenciales invalidas" });
-    const token = crypto.randomBytes(32).toString("hex");
-    const expiresAt = new Date(Date.now() + sessionDays * 24 * 60 * 60 * 1000).toISOString();
-    database.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)").run(tokenHash(token), user.id, expiresAt, new Date().toISOString());
-    return sendJson(res, 200, { user: publicUser(user) }, { "Set-Cookie": sessionCookie(token, expiresAt) });
-  }
-
-  if (pathname === "/api/auth/logout" && req.method === "POST") {
-    const token = parseCookies(req).autos_session;
-    if (token) database.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash(token));
-    return sendJson(res, 200, { ok: true }, { "Set-Cookie": clearSessionCookie() });
-  }
-
-  if (pathname === "/api/state" && req.method === "GET") {
-    const user = requireUser(req, res);
-    if (!user) return;
-    return sendJson(res, 200, { state: readState(), user: publicUser(user) });
-  }
-
-  if (pathname === "/api/state" && req.method === "PUT") {
-    const user = requireUser(req, res);
-    if (!user) return;
-    const body = await readJson(req);
-    if (!body || typeof body.state !== "object" || Array.isArray(body.state)) return sendJson(res, 400, { error: "Estado invalido" });
-    writeState(body.state);
-    return sendJson(res, 200, { ok: true });
-  }
-
-  if (pathname === "/api/backup" && req.method === "GET") {
-    const user = requireUser(req, res);
-    if (!user) return;
-    res.writeHead(200, {
-      "Content-Type": "application/json; charset=utf-8",
-      "Content-Disposition": `attachment; filename="autos-crm-respaldo-${new Date().toISOString().slice(0, 10)}.json"`
-    });
-    return res.end(JSON.stringify(readState(), null, 2));
-  }
-
-  return sendJson(res, 404, { error: "API no encontrada" });
 }
 
-function serveStatic(req, res, pathname) {
-  const filePath = path.resolve(root, pathname === "/" ? "index.html" : `.${pathname}`);
-  if (!filePath.startsWith(root + path.sep) && filePath !== root) {
-    res.writeHead(403);
-    res.end("Forbidden");
-    return;
-  }
-  fs.readFile(filePath, (err, data) => {
+const TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json" };
+function serveStatic(res, pathname, dir) {
+  const base = path.join(ROOT, dir);
+  const file = path.resolve(ROOT, "." + pathname);
+  if (!file.startsWith(base + path.sep)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, data) => {
     if (err) {
-      fs.readFile(path.join(root, "index.html"), (indexErr, indexData) => {
-        if (indexErr) {
-          res.writeHead(404);
-          res.end("Not found");
-          return;
-        }
-        res.writeHead(200, { "Content-Type": contentTypes[".html"] });
-        res.end(indexData);
-      });
-      return;
+      if (dir === "panel") return serveStatic(res, "/panel/index.html", "panel");
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }); return res.end("No encontrado");
     }
-    const ext = path.extname(filePath);
-    res.writeHead(200, {
-      "Content-Type": contentTypes[ext] || "application/octet-stream",
-      "Cache-Control": "no-cache, no-store, must-revalidate"
-    });
+    const ext = path.extname(file);
+    res.writeHead(200, { "Content-Type": TYPES[ext] || "application/octet-stream", "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=3600" });
     res.end(data);
   });
 }
 
-http.createServer((req, res) => {
-  const { pathname } = new URL(req.url, `http://localhost:${port}`);
-  if (pathname.startsWith("/api/")) {
-    handleApi(req, res, pathname).catch(error => sendJson(res, 500, { error: error.message || "Error interno" }));
-    return;
-  }
-  serveStatic(req, res, pathname);
-}).listen(port, "0.0.0.0", () => {
-  console.log(`Autos CRM running at http://localhost:${port}`);
-  console.log(`Data dir: ${dataDirectory}`);
-});
+// Fotos públicas: solo archivos marcados como públicos y no eliminados.
+function serveMedia(app, res, pathname) {
+  const name = pathname.slice("/media/".length);
+  if (!/^[a-f0-9]{32}(_t)?\.(webp|jpg|png)$/.test(name)) { res.writeHead(404); return res.end(); }
+  const row = app.db.prepare("SELECT id FROM files WHERE (stored_name = ? OR thumb_name = ?) AND visibility = 'public' AND deleted_at IS NULL").get(name, name);
+  if (!row) { res.writeHead(404); return res.end(); }
+  fs.readFile(path.join(app.uploadDir, "public", name), (err, data) => {
+    if (err) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { "Content-Type": TYPES[path.extname(name)], "Cache-Control": "public, max-age=2592000, immutable" });
+    res.end(data);
+  });
+}
+
+if (require.main === module) {
+  const app = createApp();
+  http.createServer(app.handler).listen(PORT, "0.0.0.0", () => {
+    console.log(`Lake Motors escuchando en http://localhost:${PORT} (sitio público) y /panel (panel interno)`);
+  });
+}
+
+module.exports = { createApp };

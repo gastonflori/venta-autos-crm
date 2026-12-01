@@ -7,3 +7,4 @@
 *.db.bak*
 *.log
 node_modules/
+data-local/

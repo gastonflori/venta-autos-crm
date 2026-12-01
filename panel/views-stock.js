@@ -1,0 +1,535 @@
+/* Vistas: login, contraseña, inicio, stock, ingreso y ficha del vehículo */
+"use strict";
+(function (L) {
+  const { x, fld, money, date, $, $$ } = L;
+  let catalog = null;
+  const loadCatalog = async () => catalog || (catalog = await fetch("/data/vehiculos-ar.json").then(r => r.json()).catch(() => ({})));
+
+  // ---------- Login ----------
+  L.views.login = async () => {
+    document.body.innerHTML = `<div class="login-page"><form class="login-card" novalidate>
+      <img src="/assets/logo-web.png" alt="Lake Motors" width="96" height="96"><h1>Panel interno</h1><p class="muted">Ingresá con tu usuario de la agencia</p>
+      <label class="fld full">Email<input type="email" name="email" required autocomplete="username"></label>
+      <label class="fld full">Contraseña<input type="password" name="password" required autocomplete="current-password"></label>
+      <p class="form-err" role="alert"></p><button class="btn block" type="submit">Ingresar</button>
+      <a class="muted small" href="/">← Ir al sitio público</a></form></div><div id="toasts"></div>`;
+    const f = $(".login-card");
+    f.addEventListener("submit", async e => {
+      e.preventDefault(); const d = L.formData(f); const err = $(".form-err", f);
+      if (!d.email || !d.password) { err.textContent = "Completá email y contraseña"; return; }
+      try {
+        await L.post("/api/auth/login", d);
+        await L.reloadMeta();
+        location.hash = L.user.must_change_password ? "#/clave" : "#/"; L.render();
+      } catch (ex) { err.textContent = ex.message; }
+    });
+  };
+  L.views.clave = async () => `<div class="page narrow"><h1>Cambiar contraseña</h1>
+    ${L.user.must_change_password ? `<p class="alert warn">Por seguridad, cambiá la contraseña inicial antes de continuar.</p>` : ""}
+    <form class="card form" id="pwf" novalidate>${fld("current", "Contraseña actual", "", { type: "password", required: true, full: true, ac: "current-password" })}
+    ${fld("password", "Nueva contraseña (mínimo 8 caracteres)", "", { type: "password", required: true, full: true, ac: "new-password" })}
+    ${fld("password2", "Repetir nueva contraseña", "", { type: "password", required: true, full: true, ac: "new-password" })}
+    <p class="form-err" role="alert"></p><button class="btn">Guardar</button></form></div>`;
+  L.views.clave.after = m => $("#pwf", m).addEventListener("submit", async e => {
+    e.preventDefault(); const d = L.formData(e.target); const err = $(".form-err", e.target);
+    if (d.password !== d.password2) { err.textContent = "Las contraseñas no coinciden"; return; }
+    try { await L.post("/api/auth/password", d); L.user.must_change_password = false; L.toast("Contraseña actualizada"); location.hash = "#/"; } catch (ex) { err.textContent = ex.message; }
+  });
+
+  // ---------- Inicio ----------
+  const periods = () => ({ mes: [L.today().slice(0, 8) + "01", L.today()], "30d": [L.today(-30), L.today()], anio: [L.today().slice(0, 5) + "01-01", L.today()] });
+  L.views.inicio = async r => {
+    const per = r.q.p || "30d"; const [from, to] = periods()[per] || periods()["30d"];
+    const d = await L.get("/api/dashboard" + L.qs({ from, to })); L._counts = d;
+    const fin = L.can("reports.financial");
+    const kpi = (label, value, link, note = "", kind = "") => `<a class="kpi ${kind}" href="${link}"><span>${x(label)}</span><strong>${value}</strong>${note ? `<small>${note}</small>` : ""}</a>`;
+    const c = d.counts;
+    return `<div class="page">
+      <div class="page-head"><div><h1>Hola, ${x(L.user.name.split(" ")[0])}</h1><p class="muted">${new Date().toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" })}</p></div>
+        <div class="seg" role="group" aria-label="Período">${[["mes", "Este mes"], ["30d", "Últimos 30 días"], ["anio", "Este año"]].map(([k, l]) => `<button class="${per === k ? "on" : ""}" data-p="${k}">${l}</button>`).join("")}</div></div>
+      ${d.alerts.length ? `<div class="alerts">${d.alerts.map(a => `<a class="alert-item ${a.level}" href="${a.link}"><span class="dot"></span>${x(a.text)}<span class="go">Ver →</span></a>`).join("")}</div>` : `<div class="alert ok">Todo al día: no hay alertas pendientes.</div>`}
+      <h2 class="sec">Stock</h2>
+      <div class="kpis">
+        ${kpi("En preparación", (c.ingresado + c.revision + c.preparacion), "#/stock?status=ingresado,revision,preparacion", `${c.ingresado} ingresadas · ${c.revision} en revisión`)}
+        ${kpi("Listas para publicar", c.listo, "#/stock?status=listo")}
+        ${kpi("Publicadas", c.publicado, "#/stock?status=publicado")}
+        ${kpi("Reservadas", c.reservado, "#/stock?status=reservado", d.reservations.expiring ? `${d.reservations.expiring} por vencer` : "")}
+        ${kpi("Vendidas sin entregar", c.vendido, "#/stock?status=vendido")}
+        ${kpi("Entregadas", c.entregado, "#/stock?status=entregado")}
+        ${kpi("Publicación incompleta", d.incomplete_publications, "#/stock?incomplete=1", "", d.incomplete_publications ? "warn" : "")}
+        ${kpi(`Más de ${d.stale_days} días`, d.stale_units, "#/stock?stale=1", "Baja rotación", d.stale_units ? "warn" : "")}
+      </div>
+      ${fin ? `<h2 class="sec">Dinero</h2><div class="kpis">
+        ${kpi("Capital invertido en stock propio", L.moneyMap(d.stock_investment), "#/reportes?r=stock", "Costo + preparación (excluye consignaciones)")}
+        ${kpi("Costos de preparación en stock", L.moneyMap(d.preparation_costs), "#/reportes?r=preparacion")}
+        ${kpi("Margen estimado (disponibles)", L.moneyMap(d.estimated_margin_available), "#/stock?status=listo,publicado", "Precio de lista − costos")}
+        ${kpi("Ventas del período", `${d.sales.count}`, `#/operaciones?tab=ventas&from=${from}&to=${to}`, Object.entries(d.sales.by_currency).map(([k, v]) => `Acordado ${money(v.agreed, k)}`).join(" · ") || "Sin ventas")}
+        ${kpi("Ganancia de ventas cerradas", Object.entries(d.sales.by_currency).map(([k, v]) => money(v.margin, k)).join(" · ") || "—", `#/reportes?r=ventas&from=${from}&to=${to}`, "Resultado de gestión, no contable")}
+        ${kpi("Cobrado en el período", Object.entries(d.cash || {}).map(([k, v]) => money(v.ingresos, k)).join(" · ") || "—", `#/caja?type=ingreso&from=${from}&to=${to}`, "Dinero que entró a caja")}
+        ${kpi("Pagado en el período", Object.entries(d.cash || {}).map(([k, v]) => money(v.egresos, k)).join(" · ") || "—", `#/caja?type=egreso&from=${from}&to=${to}`)}
+        ${kpi("Cuentas por cobrar", L.moneyMap(d.receivables, "$ 0"), "#/cuotas?tab=saldos")}
+        ${kpi("Cuentas por pagar", L.moneyMap(d.payables, "$ 0"), "#/caja?tab=pagar")}
+      </div>` : ""}
+      <h2 class="sec">Comercial</h2>
+      <div class="kpis">
+        ${kpi("Consultas sin responder", d.leads.unanswered, "#/consultas?unanswered=1", d.leads.late ? `${d.leads.late} atrasadas` : "", d.leads.late ? "danger" : "")}
+        ${kpi("Seguimientos para hoy", d.leads.followups_due, "#/consultas?followup=1")}
+        ${kpi("Oportunidades abiertas", d.leads.open, "#/consultas")}
+        ${d.installments ? kpi("Cuotas vencidas", d.installments.overdue.count, "#/cuotas?filter=vencidas", L.moneyMap(d.installments.overdue.by_currency, ""), d.installments.overdue.count ? "danger" : "") : ""}
+        ${d.installments ? kpi(`Cuotas a ${d.installments.alert_days} días`, d.installments.due_soon.count, "#/cuotas?filter=proximas", L.moneyMap(d.installments.due_soon.by_currency, "")) : ""}
+        ${kpi("Reservas activas", d.reservations.active, "#/operaciones?tab=reservas", d.reservations.expired ? `${d.reservations.expired} vencidas` : "")}
+        ${kpi("Tareas pendientes", d.tasks.open, "#/agenda", `${d.tasks.overdue} vencidas · ${d.tasks.today} hoy`, d.tasks.overdue ? "warn" : "")}
+      </div>
+      <div class="cols2">
+        <div class="card"><div class="card-head"><h3>Agenda próxima</h3><a href="#/agenda">Ver agenda</a></div>
+          ${d.agenda.length ? `<ul class="list">${d.agenda.map(t => `<li><span class="when ${t.due_at < L.today() ? "late" : ""}">${L.dt(t.due_at)}</span> ${x(t.title)} <small class="muted">${x([t.vehicle_code, t.customer_name].filter(Boolean).join(" · "))}</small></li>`).join("")}</ul>` : `<p class="muted">Nada agendado para hoy y mañana.</p>`}</div>
+        <div class="card"><div class="card-head"><h3>Actividad reciente</h3>${L.can("audit.read") ? `<a href="#/actividad">Ver todo</a>` : ""}</div>
+          <ul class="list">${d.recent.map(a => `<li><small class="muted">${L.ago(a.at)} · ${x(a.user_name || "")}</small><br>${x(a.summary)}</li>`).join("") || "<li class='muted'>Sin actividad.</li>"}</ul></div>
+      </div>
+      ${fin && d.accounts?.length ? `<div class="card"><div class="card-head"><h3>Saldos de caja</h3><a href="#/caja">Ir a caja</a></div><div class="acc-row">${d.accounts.map(a => `<div><small>${x(a.name)}</small><strong>${money(a.balance, a.currency)}</strong></div>`).join("")}</div></div>` : ""}
+    </div>`;
+  };
+  L.views.inicio.after = m => $$("[data-p]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ p: b.dataset.p })));
+
+  // ---------- Stock ----------
+  L.views.stock = async r => {
+    const q = r.q;
+    const d = await L.get("/api/vehicles" + L.qs({ status: q.status || (q.incomplete || q.stale || q.deleted ? "" : "stock"), q: q.q, origin: q.origin, incomplete: q.incomplete, stale: q.stale, deleted: q.deleted }));
+    const st = L.meta.enums.vehicle_statuses;
+    const chips = [["stock", "En stock"], ["ingresado,revision,preparacion", "En preparación"], ["listo", "Listos"], ["publicado", "Publicados"], ["reservado", "Reservados"], ["vendido", "Vendidos"], ["entregado", "Entregados"], ["retirado", "Retirados"]];
+    const cur = q.status || (q.incomplete || q.stale || q.deleted ? "" : "stock");
+    const costs = L.can("vehicles.costs");
+    return `<div class="page">
+      <div class="page-head"><h1>Stock de vehículos</h1><div class="actions">
+        ${L.can("vehicles.write") ? `<a class="btn" href="#/ingreso">+ Ingresar unidad</a><button class="btn ghost" data-import>Importar CSV</button>` : ""}
+        <a class="btn ghost" href="/api/vehicles/export" download>Exportar CSV</a></div></div>
+      <div class="filters-bar">
+        <input type="search" id="sq" placeholder="Marca, modelo, dominio, VIN, código o consignante" value="${x(q.q || "")}" aria-label="Buscar en stock">
+        <select id="so" aria-label="Origen"><option value="">Todos los orígenes</option>${Object.entries(L.meta.enums.origins).map(([k, l]) => `<option value="${k}" ${q.origin === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      </div>
+      <div class="chips">${chips.map(([k, l]) => `<button class="chip ${cur === k ? "on" : ""}" data-st="${k}">${l}</button>`).join("")}
+        <button class="chip ${q.incomplete ? "on" : ""}" data-flag="incomplete">Publicación incompleta</button><button class="chip ${q.stale ? "on" : ""}" data-flag="stale">Baja rotación</button>
+        ${L.can("vehicles.status") ? `<button class="chip ${q.deleted ? "on" : ""}" data-flag="deleted">Dados de baja</button>` : ""}</div>
+      <p class="muted small">${d.rows.length} unidad(es)</p>
+      ${L.table(d.rows, [
+        { l: "", cls: "thumb-col", f: v => v.main_photo ? `<img class="thumb" src="${x(v.main_photo)}" alt="" loading="lazy">` : `<div class="thumb ph">Sin foto</div>` },
+        { l: "Unidad", f: v => `<strong>${x(v.brand)} ${x(v.model)}</strong> ${x(v.version || "")}${L.demo(v)}<br><small class="muted">${x(v.code)} · ${v.year || "s/año"} · ${v.km !== null ? L.num(v.km) + " km" : "s/km"} · ${x(v.plate || "s/dominio")}</small>` },
+        { l: "Estado", f: v => L.vstatus(v.status) + (v.publication_issues.length && ["listo", "publicado", "reservado"].includes(v.status) ? `<br><small class="warn-t" title="${x(v.publication_issues.join("; "))}">⚠ ${v.publication_issues.length} pendiente(s)</small>` : "") },
+        { l: "Origen", f: v => x(v.origin_label) + (v.owner ? `<br><small class="muted">${x(v.owner.name)}</small>` : "") },
+        { l: "Días", cls: "r", f: v => `<span class="${v.days_in_stock >= L.meta.settings.commercial.stale_days && !["vendido", "entregado"].includes(v.status) ? "warn-t" : ""}">${v.days_in_stock ?? "—"}</span>` },
+        { l: "Precio", cls: "r", f: v => money(v.list_price, v.currency) },
+        ...(costs ? [{ l: "Costo total", cls: "r", f: v => money(v.economics.total_cost, v.currency) }, { l: "Margen est.", cls: "r", f: v => v.economics.estimated_margin === null ? "—" : `<span class="${v.economics.estimated_margin < 0 ? "neg" : ""}">${money(v.economics.estimated_margin, v.currency)}</span>` }] : []),
+        { l: "Ubicación", f: v => x(v.location || "—") }
+      ], { onRow: v => "#/vehiculo/" + v.id, empty: q.q ? "No hay unidades que coincidan con la búsqueda." : "Todavía no hay unidades en esta vista. <a href='#/ingreso'>Ingresá la primera</a>." })}
+    </div>`;
+  };
+  L.views.stock.after = (m, r) => {
+    let t; $("#sq", m).addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => L.setQuery({ q: e.target.value }), 350); });
+    $("#so", m).addEventListener("change", e => L.setQuery({ origin: e.target.value }));
+    $$("[data-st]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: b.dataset.st, incomplete: "", stale: "", deleted: "" })));
+    $$("[data-flag]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: "", incomplete: "", stale: "", deleted: "", [b.dataset.flag]: r.q[b.dataset.flag] ? "" : "1" })));
+    $("[data-import]", m)?.addEventListener("click", () => L.formModal({ title: "Importar unidades desde CSV", ok: "Importar",
+      fields: `<p class="muted">Columnas reconocidas: Marca, Modelo, Versión, Año, Km, Combustible, Transmisión, Color, Dominio, VIN, Ubicación, Moneda, Precio publicación, Costo adquisición, Descripción. Separador ; o ,. Las unidades entran como "Ingresado".</p>
+        <label class="fld full">Archivo CSV<input type="file" name="file" accept=".csv,text/csv" required></label>`,
+      submit: async (d, f) => {
+        const file = f.querySelector("input[type=file]").files[0]; if (!file) throw new Error("Elegí un archivo");
+        const csv = await file.text(); const res = await L.post("/api/vehicles/import", { csv });
+        L.toast(`${res.created} unidad(es) importada(s)${res.errors.length ? `, ${res.errors.length} con error` : ""}`, res.errors.length ? "err" : "ok");
+        if (res.errors.length) await L.modal({ title: "Filas con error", body: `<ul>${res.errors.map(e => `<li>Fila ${e.row}: ${x(e.error)}</li>`).join("")}</ul>` });
+        L.render();
+      } }));
+  };
+
+  // ---------- Formulario de vehículo ----------
+  const FUELS = ["Nafta", "Diésel", "GNC", "Nafta/GNC", "Híbrido", "Eléctrico"], TRANS = ["Manual", "Automática", "CVT", "Automatizada"],
+    BODIES = ["Sedán", "Hatchback", "SUV", "Pick-up", "Utilitario", "Monovolumen", "Coupé", "Rural", "Convertible"], TRACTION = ["4x2", "4x4", "AWD"];
+  function vehicleForm(v = {}, { isNew } = {}) {
+    const s = L.meta.settings; const costs = L.can("vehicles.costs"); const minp = L.can("vehicles.minprice");
+    const feats = Array.from(new Set([...(s.lists.features || []), ...(v.features || [])]));
+    return `
+    <fieldset><legend>Origen de la unidad</legend><div class="grid3">
+      ${fld("origin", "Origen", v.origin || "compra", { type: "select", options: Object.entries(L.meta.enums.origins), empty: false, required: true })}
+      ${fld("condition", "Condición", v.condition || "usado", { type: "select", options: [["usado", "Usado"], ["0km", "0 km"]], empty: false })}
+      ${fld("intake_date", "Fecha de ingreso", v.intake_date || L.today(), { type: "date" })}
+    </div>
+    <div class="owner-box ${v.origin === "consignacion" || isNew ? "" : "hidden"}" data-owner>
+      ${v.owner ? `<p>Propietario / consignante: <a href="#/cliente/${v.owner.id}">${x(v.owner.name)}</a></p><input type="hidden" name="owner_customer_id" value="${v.owner.id}">`
+        : L.customerPicker("owner_customer_id", "Propietario / consignante (quien entrega la unidad)")}
+      <p class="muted small">Obligatorio en consignación. En compras, permite registrar a quién se le compró.</p>
+    </div></fieldset>
+    <fieldset><legend>Datos del vehículo</legend><div class="grid3">
+      ${fld("brand", "Marca", v.brand, { required: true, list: "dl-brands" })}
+      ${fld("model", "Modelo", v.model, { required: true, list: "dl-models" })}
+      ${fld("version", "Versión", v.version)}
+      ${fld("year", "Año", v.year, { type: "number", step: 1, min: 1950 })}
+      ${fld("km", "Kilometraje", v.km, { type: "number", step: 1, min: 0 })}
+      ${fld("color", "Color", v.color)}
+      ${fld("fuel", "Combustible", v.fuel, { type: "select", options: FUELS })}
+      ${fld("transmission", "Transmisión", v.transmission, { type: "select", options: TRANS })}
+      ${fld("engine", "Motor", v.engine, { ph: "Ej: 1.6 16v 110 CV" })}
+      ${fld("body_type", "Carrocería", v.body_type, { type: "select", options: BODIES })}
+      ${fld("doors", "Puertas", v.doors, { type: "number", step: 1, min: 1 })}
+      ${fld("traction", "Tracción", v.traction, { type: "select", options: TRACTION })}
+    </div><datalist id="dl-brands"></datalist><datalist id="dl-models"></datalist></fieldset>
+    <fieldset><legend>Identificación</legend><div class="grid3">
+      ${fld("plate", "Dominio / patente", v.plate, { ph: "AA123BB" })}
+      ${fld("vin", "VIN / N° de chasis", v.vin)}
+      ${fld("engine_number", "N° de motor", v.engine_number)}
+    </div></fieldset>
+    <fieldset><legend>Precios ${costs ? "y costos" : ""}</legend><div class="grid3">
+      ${fld("currency", "Moneda", v.currency || s.commercial.default_currency, { type: "select", options: [["ARS", "Pesos (ARS)"], ["USD", "Dólares (USD)"]], empty: false })}
+      ${costs ? fld("purchase_price", "Precio de compra / valor de toma", v.purchase_price, { type: "number", min: 0, hint: "En consignación no es inversión propia: dejalo en 0." }) : ""}
+      ${fld("list_price", "Precio de publicación", v.list_price, { type: "number", min: 0 })}
+      ${minp ? fld("min_price", "Precio mínimo autorizado (interno)", v.min_price, { type: "number", min: 0 }) : ""}
+    </div>
+    ${costs ? `<div class="consig ${v.origin === "consignacion" ? "" : "hidden"}" data-consig><div class="grid3">
+      ${fld("consignment_owner_price", "Importe a liquidar al consignante", v.consignment_owner_price, { type: "number", min: 0, hint: "Si se fija un neto para el dueño" })}
+      ${fld("consignment_commission_type", "Comisión de la agencia", v.consignment_commission_type, { type: "select", options: [["porcentaje", "Porcentaje"], ["fijo", "Importe fijo"]] })}
+      ${fld("consignment_commission_value", "Valor de la comisión", v.consignment_commission_value, { type: "number", min: 0 })}
+      ${fld("consignment_until", "Vence la consignación", v.consignment_until, { type: "date" })}
+      ${fld("consignment_terms", "Condiciones del acuerdo", v.consignment_terms, { type: "textarea", full: true, rows: 2 })}
+    </div></div>` : ""}
+    ${isNew && costs ? `<label class="chk"><input type="checkbox" name="register_acquisition_payable"> Registrar el pago al vendedor como cuenta por pagar (compra propia)</label>` : ""}
+    </fieldset>
+    <fieldset><legend>Publicación</legend>
+      ${fld("description", "Descripción comercial (se ve en el sitio)", v.description, { type: "textarea", full: true, rows: 4 })}
+      <div class="feat-grid" role="group" aria-label="Equipamiento">${feats.map(f => `<label class="chk"><input type="checkbox" name="features" value="${x(f)}" data-multi ${(v.features || []).includes(f) ? "checked" : ""}> ${x(f)}</label>`).join("")}</div>
+      ${fld("features_extra", "Otro equipamiento (separado por comas)", "", { full: true })}
+      ${fld("featured", "Destacar en la página principal", v.featured, { type: "checkbox" })}
+    </fieldset>
+    <fieldset><legend>Ubicación y responsable</legend><div class="grid3">
+      ${fld("location", "Ubicación física", v.location, { list: "dl-loc" })}<datalist id="dl-loc">${(s.commercial.locations || []).map(l => `<option>${x(l)}</option>`).join("")}</datalist>
+      ${fld("assigned_user_id", "Responsable", v.assigned_user_id, { type: "select", options: L.userOptions() })}
+      ${fld("warranty_info", "Garantía ofrecida", v.warranty_info, { ph: "Ej: 3 meses motor y caja" })}
+    </div>
+      ${fld("internal_notes", "Observaciones internas (no se publican)", v.internal_notes, { type: "textarea", full: true, rows: 3 })}
+    </fieldset>`;
+  }
+  function bindVehicleForm(f) {
+    loadCatalog().then(cat => {
+      const db = $("#dl-brands", f), dm = $("#dl-models", f);
+      db.innerHTML = Object.keys(cat).map(b => `<option>${x(b)}</option>`).join("");
+      const upd = () => { dm.innerHTML = (cat[f.brand.value] || []).map(m => `<option>${x(m)}</option>`).join(""); };
+      f.brand.addEventListener("input", upd); upd();
+    });
+    const o = f.origin, toggle = () => {
+      $("[data-consig]", f)?.classList.toggle("hidden", o.value !== "consignacion");
+      const pp = f.purchase_price; if (pp && o.value === "consignacion" && !pp.value) pp.value = 0;
+    };
+    o.addEventListener("change", toggle); toggle();
+    L.bindPickers(f);
+  }
+  function vehiclePayload(d) {
+    const extra = String(d.features_extra || "").split(",").map(s => s.trim()).filter(Boolean);
+    const out = { ...d, features: [...(d.features || []), ...extra], featured: !!d.featured };
+    delete out.features_extra;
+    if (!d.owner_customer_id && d.nc_name) out.new_owner = { name: d.nc_name, phone: d.nc_phone, email: d.nc_email, doc_number: d.nc_doc_number, doc_type: d.nc_doc_number ? "DNI" : "" };
+    ["nc_name", "nc_phone", "nc_email", "nc_doc_number"].forEach(k => delete out[k]);
+    return out;
+  }
+
+  // ---------- Ingreso de unidad ----------
+  const DRAFT = "lake-ingreso-borrador";
+  L.views.ingreso = async () => {
+    if (!L.can("vehicles.write")) return `<div class="empty">No tenés permiso para ingresar unidades.</div>`;
+    let draft = {}; try { draft = JSON.parse(localStorage.getItem(DRAFT) || "{}"); } catch {}
+    return `<div class="page narrow-l"><div class="page-head"><h1>Ingresar unidad</h1><a class="btn ghost" href="#/stock">Cancelar</a></div>
+      ${Object.keys(draft).length ? `<p class="alert info">Recuperamos un borrador sin guardar. <button class="link" data-clear-draft>Descartarlo</button></p>` : ""}
+      <form class="form card" id="vform" novalidate>${vehicleForm({ ...draft, features: draft.features || [] }, { isNew: true })}
+      <p class="form-err" role="alert"></p>
+      <div class="form-actions"><button class="btn" type="submit">Guardar e iniciar inspección</button><button class="btn ghost" type="submit" data-only>Solo guardar</button></div></form></div>`;
+  };
+  L.views.ingreso.after = m => {
+    const f = $("#vform", m); bindVehicleForm(f);
+    f.addEventListener("input", () => { try { const d = L.formData(f); delete d.register_acquisition_payable; localStorage.setItem(DRAFT, JSON.stringify(d)); } catch {} });
+    $("[data-clear-draft]", m)?.addEventListener("click", () => { localStorage.removeItem(DRAFT); L.render(); });
+    let only = false; $("[data-only]", m).addEventListener("click", () => { only = true; });
+    f.addEventListener("submit", async e => {
+      e.preventDefault(); const err = $(".form-err", f); err.textContent = "";
+      const btns = $$("button[type=submit]", f); btns.forEach(b => b.disabled = true);
+      try {
+        const d = vehiclePayload(L.formData(f));
+        let res;
+        try { res = await L.post("/api/vehicles", d); }
+        catch (ex) {
+          if (ex.status === 409 && ex.details?.duplicate_id && await L.confirm(`${x(ex.message)}. ¿Crear igualmente un cliente nuevo? (Si es la misma persona, cancelá y buscala en el selector.)`)) { d.new_owner.force = true; res = await L.post("/api/vehicles", d); }
+          else throw ex;
+        }
+        localStorage.removeItem(DRAFT);
+        L.toast("Unidad ingresada");
+        if (!only) { await L.post(`/api/vehicles/${res.id}/inspections`, { kind: "ingreso" }); location.hash = `#/vehiculo/${res.id}/inspeccion`; }
+        else location.hash = `#/vehiculo/${res.id}`;
+      } catch (ex) { err.textContent = ex.message; only = false; }
+      finally { btns.forEach(b => b.disabled = false); }
+    });
+  };
+
+  // ---------- Ficha del vehículo ----------
+  const TABS = [["resumen", "Resumen"], ["fotos", "Fotos"], ["inspeccion", "Inspección"], ["gastos", "Gastos", "expenses.read"], ["precio", "Precio y margen"], ["tareas", "Tareas"], ["consultas", "Consultas"], ["operacion", "Reserva / venta"], ["documentos", "Documentos", "files.private"], ["historial", "Historial"]];
+  L.views.vehiculo = async r => {
+    const v = await L.get("/api/vehicles/" + r.id);
+    const tab = r.sub || "resumen";
+    L._v = v;
+    const st = L.meta.enums.vehicle_statuses;
+    const canW = L.can("vehicles.write");
+    const actionBtns = [];
+    if (canW && v.allowed_transitions.length && !v.deleted_at) actionBtns.push(`<div class="dropdown"><button class="btn ghost" data-dd>Cambiar estado ▾</button><div class="dd-menu hidden">${v.allowed_transitions.map(t => `<button data-status="${t}">${x(st[t])}</button>`).join("")}</div></div>`);
+    if (canW && v.status === "listo") actionBtns.push(`<button class="btn" data-status="publicado">Publicar en el sitio</button>`);
+    if (L.can("deals.write") && ["publicado", "listo"].includes(v.status)) actionBtns.push(`<button class="btn ghost" data-reserve>Reservar</button>`);
+    if (L.can("deals.write") && ["publicado", "listo", "reservado"].includes(v.status)) actionBtns.push(`<button class="btn" data-sell>Vender</button>`);
+    if (["publicado", "reservado"].includes(v.status)) actionBtns.push(`<a class="btn ghost" href="/autos/${x(v.slug)}" target="_blank" rel="noopener">Ver en el sitio ↗</a>`);
+    actionBtns.push(`<button class="btn ghost" data-print>Imprimir ficha</button>`);
+    if (L.can("vehicles.status") && !v.deleted_at && !["reservado", "vendido", "entregado"].includes(v.status)) actionBtns.push(`<button class="btn ghost danger" data-delete>Dar de baja</button>`);
+    if (L.can("vehicles.status") && v.deleted_at) actionBtns.push(`<button class="btn" data-restore>Restaurar</button>`);
+    const body = await tabContent(tab, v);
+    return `<div class="page">
+      <a class="back" href="#/stock">← Stock</a>
+      <div class="vhead">
+        <div class="vhead-img">${v.main_photo ? `<img src="${x(v.main_photo)}" alt="">` : `<div class="thumb ph">Sin foto</div>`}</div>
+        <div class="vhead-main"><h1>${x(v.brand)} ${x(v.model)} <span class="light">${x(v.version || "")}</span>${L.demo(v)}</h1>
+          <p class="muted">${x(v.code)} · ${v.year || "s/año"} · ${v.km !== null ? L.num(v.km) + " km" : "s/km"} · ${x(v.plate || "s/dominio")} · ${x(v.origin_label)}${v.trade_in_sale ? ` (venta <a href="#/venta/${v.trade_in_sale.id}">${x(v.trade_in_sale.number)}</a>)` : ""}</p>
+          <p>${L.vstatus(v.status)} ${v.deleted_at ? L.badge("Dada de baja", "red") : ""} <strong class="vprice">${money(v.list_price, v.currency)}</strong> ${v.days_in_stock !== null ? `<span class="muted">· ${v.days_in_stock} días en stock</span>` : ""}</p>
+          ${v.publication_issues.length && !["vendido", "entregado", "retirado"].includes(v.status) ? `<p class="alert warn small">Para publicar falta: ${x(v.publication_issues.join(" · "))}</p>` : ""}
+        </div>
+        <div class="vhead-actions">${actionBtns.join("")}</div>
+      </div>
+      <nav class="tabs" aria-label="Secciones de la ficha">${TABS.filter(t => !t[2] || L.can(t[2])).map(([k, l]) => `<a href="#/vehiculo/${v.id}/${k}" class="${tab === k ? "on" : ""}">${l}${k === "fotos" ? ` <small>${v.photos.length}</small>` : k === "consultas" && v.leads.length ? ` <small>${v.leads.length}</small>` : k === "tareas" && v.tasks.filter(t => ["pendiente", "en_curso"].includes(t.status)).length ? ` <small>${v.tasks.filter(t => ["pendiente", "en_curso"].includes(t.status)).length}</small>` : ""}</a>`).join("")}</nav>
+      <div class="tab-body">${body}</div></div>`;
+  };
+
+  async function tabContent(tab, v) {
+    const costs = L.can("vehicles.costs");
+    switch (tab) {
+      case "resumen": {
+        const kv = (k, val) => val === null || val === undefined || val === "" ? "" : `<div><dt>${k}</dt><dd>${val}</dd></div>`;
+        return `<div class="cols2"><div class="card"><div class="card-head"><h3>Datos generales</h3>${L.can("vehicles.write") && !v.deleted_at ? `<button class="btn small" data-edit>Editar</button>` : ""}</div>
+          <dl class="kv">${kv("Marca", x(v.brand))}${kv("Modelo", x(v.model))}${kv("Versión", x(v.version))}${kv("Año", v.year)}${kv("Km", v.km !== null ? L.num(v.km) : null)}${kv("Combustible", x(v.fuel))}${kv("Transmisión", x(v.transmission))}
+          ${kv("Motor", x(v.engine))}${kv("Color", x(v.color))}${kv("Carrocería", x(v.body_type))}${kv("Puertas", v.doors)}${kv("Tracción", x(v.traction))}${kv("Condición", v.condition === "0km" ? "0 km" : "Usado")}
+          ${kv("Dominio", x(v.plate))}${kv("VIN / chasis", x(v.vin))}${kv("N° motor", x(v.engine_number))}${kv("Ubicación", x(v.location))}${kv("Ingreso", date(v.intake_date))}${kv("Responsable", x(v.assigned_user_name))}
+          ${kv("Origen", x(v.origin_label))}${v.owner ? kv(v.origin === "consignacion" ? "Consignante" : "Vendedor / titular anterior", `<a href="#/cliente/${v.owner.id}">${x(v.owner.name)}</a> ${x(v.owner.phone || "")}`) : ""}
+          ${v.origin === "consignacion" ? kv("Consignación vence", date(v.consignment_until)) : ""}${kv("Garantía", x(v.warranty_info))}${kv("Destacado", v.featured ? "Sí" : "")}</dl></div>
+          <div><div class="card"><h3>Descripción comercial</h3><p class="pre">${x(v.description || "Sin descripción.")}</p>${v.features.length ? `<div class="tags">${v.features.map(f => `<span>${x(f)}</span>`).join("")}</div>` : ""}</div>
+          ${v.internal_notes ? `<div class="card"><h3>Observaciones internas</h3><p class="pre">${x(v.internal_notes)}</p></div>` : ""}
+          ${v.origin === "consignacion" && v.consignment_terms ? `<div class="card"><h3>Acuerdo de consignación</h3><p class="pre">${x(v.consignment_terms)}</p></div>` : ""}</div></div>`;
+      }
+      case "fotos": return `<div class="card"><div class="card-head"><h3>Fotos públicas (sitio web)</h3>${L.can("vehicles.write") ? `<label class="btn small upl">Subir fotos<input type="file" accept="image/*" multiple data-up="public" hidden></label>` : ""}</div>
+          <p class="muted small">Arrastrá para ordenar (o usá las flechas). La foto principal es la portada en el catálogo. Se optimizan automáticamente (máx. 1600 px). Se recomiendan al menos 3.</p>
+          <div class="drop" data-drop="public">Soltá aquí las fotos o tocá "Subir fotos"</div>
+          <div class="photos" data-sortable>${v.photos.filter(p => p.visibility === "public").map((p, i, arr) => photoTile(p, i, arr.length)).join("") || `<p class="muted">Todavía no hay fotos públicas.</p>`}</div>
+          <div class="upl-progress hidden" aria-live="polite"></div></div>
+          <div class="card"><div class="card-head"><h3>Fotos internas (no se publican)</h3>${L.can("vehicles.write") ? `<label class="btn small ghost upl">Subir<input type="file" accept="image/*" multiple data-up="private" hidden></label>` : ""}</div>
+          <p class="muted small">Daños, tablero, documentación, dominio, detalles de ingreso.</p>
+          <div class="photos">${v.photos.filter(p => p.visibility === "private").map(p => `<figure class="ph-tile"><a href="${x(p.url)}" target="_blank" rel="noopener"><img src="${x(p.thumb)}" alt="" loading="lazy"></a><figcaption>${x(p.category || "")}<button class="link danger small" data-delphoto="${p.id}">Quitar</button></figcaption></figure>`).join("") || `<p class="muted">Sin fotos internas.</p>`}</div></div>`;
+      case "inspeccion": {
+        const list = v.inspections;
+        return `<div class="card"><div class="card-head"><h3>Inspecciones y verificaciones</h3>${L.can("inspections.write") ? `<div class="actions"><button class="btn small" data-new-insp="ingreso">Nueva inspección de ingreso</button><button class="btn small ghost" data-new-insp="periodica">Revisión periódica</button><button class="btn small ghost" data-new-insp="entrega">Checklist de entrega</button></div>` : ""}</div>
+          <p class="muted small">Se distinguen tres tipos de dato: <b>cargado manualmente</b>, <b>revisión interna</b> de la agencia y <b>verificación oficial</b> (organismos externos). Una verificación oficial solo se marca como verificada con N° de informe/comprobante; el sistema no consulta organismos automáticamente.</p>
+          ${L.table(list, [{ l: "Fecha", f: i => L.dt(i.performed_at) }, { l: "Tipo", f: i => x({ ingreso: "Ingreso", periodica: "Periódica", entrega: "Entrega" }[i.kind]) }, { l: "Resultado", f: i => L.badge({ pendiente: "En curso", aprobado: "Aprobado", con_observaciones: "Con observaciones", rechazado: "Rechazado" }[i.result], { pendiente: "amber", aprobado: "green", con_observaciones: "purple", rechazado: "red" }[i.result]) },
+            { l: "Observados", cls: "r", f: i => i.issues }, { l: "Responsable", f: i => x(i.performed_by_name || "") }, { l: "", f: i => `<button class="btn small" data-open-insp="${i.id}">Abrir</button>` }], { empty: "Sin inspecciones. Iniciá la inspección de ingreso para registrar el estado de la unidad." })}</div>`;
+      }
+      case "gastos": {
+        const ex = v.expenses || []; const unit = ex.filter(e => e.kind === "costo_unidad");
+        return `<div class="card"><div class="card-head"><h3>Gastos de preparación y costos de la unidad</h3>${L.can("expenses.write") ? `<button class="btn small" data-new-exp>+ Registrar gasto</button>` : ""}</div>
+          ${costs && v.economics ? `<div class="kpis sm"><div class="kpi"><span>Costo de adquisición</span><strong>${money(v.economics.acquisition, v.currency)}</strong></div><div class="kpi"><span>Preparación acumulada</span><strong>${money(v.economics.preparation_costs, v.currency)}</strong></div><div class="kpi"><span>Costo total</span><strong>${money(v.economics.total_cost, v.currency)}</strong></div></div>
+            ${v.economics.unconverted_expense_ids.length ? `<p class="alert warn small">Hay gastos en otra moneda sin tipo de cambio: no se suman al costo.</p>` : ""}` : ""}
+          ${L.table(ex, [{ l: "Fecha", f: e => date(e.date) }, { l: "Categoría", f: e => x(e.category) + (e.kind !== "costo_unidad" ? ` <small class="muted">(${x({ adquisicion: "adquisición", comision: "comisión", liquidacion_consignacion: "liquidación consignación", gasto_operacion: "gasto de operación", general: "general" }[e.kind])})</small>` : "") },
+            { l: "Detalle", f: e => x(e.description || "") + (e.provider_name ? `<br><small class="muted">${x(e.provider_name)}</small>` : "") }, { l: "Importe", cls: "r", f: e => money(e.amount, e.currency) + (e.fx_rate ? `<br><small class="muted">TC ${e.fx_rate}</small>` : "") },
+            { l: "Estado", f: e => L.badge({ pagado: "Pagado", parcial: "Parcial", pendiente: "Pendiente" }[e.status], { pagado: "green", parcial: "amber", pendiente: "red" }[e.status]) + (e.due_date && e.status !== "pagado" ? `<br><small class="muted">vence ${date(e.due_date)}</small>` : "") },
+            { l: "", f: e => `${L.can("cash.write") && e.status !== "pagado" ? `<button class="btn small" data-pay-exp="${e.id}">Pagar</button>` : ""} ${L.can("expenses.write") && e.paid <= 0 ? `<button class="link danger small" data-void-exp="${e.id}">Anular</button>` : ""}` }], { empty: "Sin gastos registrados para esta unidad." })}
+          <p class="muted small">${unit.length} gasto(s) de preparación. Los gastos impagos aparecen en Caja → Cuentas por pagar.</p></div>`;
+      }
+      case "precio": {
+        const e = v.economics;
+        const refs = v.market_refs; const avg = refs.length ? refs.filter(r => r.currency === v.currency).reduce((a, r, _, arr) => a + r.price / arr.length, 0) : null;
+        return `<div class="cols2"><div class="card"><h3>Precio y margen</h3>
+          <dl class="kv"><div><dt>Precio de publicación</dt><dd>${money(v.list_price, v.currency)}</dd></div>
+          ${v.min_price !== undefined ? `<div><dt>Precio mínimo autorizado</dt><dd>${money(v.min_price, v.currency)}</dd></div>` : ""}
+          ${e ? `<div><dt>Costo total</dt><dd>${money(e.total_cost, v.currency)}</dd></div>
+          ${v.origin === "consignacion" ? `<div><dt>Liquidación estimada al consignante</dt><dd>${money(e.consignment_payout_estimate, v.currency)}</dd></div>` : ""}
+          <div><dt>Margen estimado</dt><dd class="${e.estimated_margin < 0 ? "neg" : ""}">${money(e.estimated_margin, v.currency)} ${e.estimated_margin_pct !== null ? `(${e.estimated_margin_pct}%)` : ""}</dd></div>
+          ${e.min_price_margin !== null ? `<div><dt>Margen vendiendo al mínimo</dt><dd class="${e.min_price_margin < 0 ? "neg" : ""}">${money(e.min_price_margin, v.currency)}</dd></div>` : ""}` : ""}</dl>
+          ${L.can("vehicles.write") ? `<button class="btn small" data-price>Cambiar precio</button>` : ""}</div>
+          <div class="card"><h3>Historial de precios</h3>${L.table(v.price_history, [{ l: "Fecha", f: p => L.dt(p.at) }, { l: "Campo", f: p => ({ list_price: "Publicación", min_price: "Mínimo", purchase_price: "Costo" }[p.field]) }, { l: "Antes", cls: "r", f: p => money(p.old_value, p.currency) }, { l: "Después", cls: "r", f: p => money(p.new_value, p.currency) }, { l: "Usuario", f: p => x(p.user_name || "") }], { empty: "Sin cambios de precio." })}</div></div>
+          <div class="card"><div class="card-head"><h3>Comparación con el mercado</h3>${L.can("vehicles.write") ? `<button class="btn small ghost" data-ref>+ Agregar referencia</button>` : ""}</div>
+          <p class="muted small">Referencias cargadas manualmente (otros avisos, guías de precios). No hay consulta automática a portales.</p>
+          ${avg ? `<p>Promedio de referencias en ${v.currency}: <strong>${money(avg, v.currency)}</strong> · tu precio está ${v.list_price ? `<strong class="${v.list_price > avg ? "warn-t" : "ok-t"}">${Math.round((v.list_price / avg - 1) * 100)}% ${v.list_price > avg ? "por encima" : "por debajo"}</strong>` : "sin definir"}</p>` : ""}
+          ${L.table(refs, [{ l: "Fecha", f: r => date(r.at) }, { l: "Fuente", f: r => r.url ? `<a href="${x(r.url)}" target="_blank" rel="noopener">${x(r.source || "Enlace")}</a>` : x(r.source || "") }, { l: "Año", f: r => r.year || "" }, { l: "Km", cls: "r", f: r => r.km !== null ? L.num(r.km) : "" }, { l: "Precio", cls: "r", f: r => money(r.price, r.currency) }, { l: "Nota", f: r => x(r.notes || "") }, { l: "", f: r => L.can("vehicles.write") ? `<button class="link danger small" data-delref="${r.id}">Quitar</button>` : "" }], { empty: "Sin referencias de mercado." })}</div>`;
+      }
+      case "tareas": return `<div class="card"><div class="card-head"><h3>Tareas de preparación y seguimiento</h3><button class="btn small" data-new-task>+ Nueva tarea</button></div>${L.tasksTable(v.tasks)}</div>`;
+      case "consultas": return `<div class="card"><div class="card-head"><h3>Consultas recibidas por esta unidad</h3>${L.can("leads.write") ? `<button class="btn small" data-new-lead>+ Registrar consulta</button>` : ""}</div>
+        ${L.table(v.leads, [{ l: "Fecha", f: l => L.dt(l.created_at) }, { l: "Cliente", f: l => `<a href="#/cliente/${l.customer_id}">${x(l.customer_name)}</a><br><small class="muted">${x(l.customer_phone || "")}</small>` }, { l: "Origen", k: "source" }, { l: "Estado", f: l => L.lstatus(l.status) }, { l: "Mensaje", f: l => `<small>${x((l.message || "").slice(0, 120))}</small>` }], { onRow: l => "#/consultas?lead=" + l.id, empty: "Sin consultas para esta unidad." })}</div>`;
+      case "operacion": return `<div class="card"><h3>Reservas</h3>${L.table(v.reservations, [{ l: "Fecha", f: r => date(r.date) }, { l: "Cliente", f: r => x(r.customer_name) }, { l: "Seña", cls: "r", f: r => money(r.deposit_amount, r.currency) }, { l: "Vence", f: r => date(r.expires_at) }, { l: "Estado", f: r => L.badge(r.status, { activa: "purple", vencida: "red", cancelada: "gray", aplicada: "green" }[r.status]) }], { onRow: () => "#/operaciones?tab=reservas", empty: "Sin reservas." })}</div>
+        <div class="card"><h3>Ventas</h3>${L.table(v.sales, [{ l: "Operación", k: "number" }, { l: "Fecha", f: s => date(s.date) }, { l: "Comprador", f: s => x(s.customer_name) }, { l: "Precio", cls: "r", f: s => money(s.final_price, s.currency) }, { l: "Estado", f: s => L.badge(s.status, { confirmada: "blue", entregada: "green", anulada: "gray" }[s.status]) }], { onRow: s => "#/venta/" + s.id, empty: "Sin ventas registradas." })}</div>`;
+      case "documentos": return L.docsBlock("vehicle", v.id, v.documents, { title: "Documentación de la unidad", categories: ["Título", "Cédula", "Formulario 08", "Informe de dominio", "Verificación policial", "Informe de multas", "VTV", "Contrato de consignación", "Boleto de compra", "Otro"] });
+      case "historial": return `<div class="card"><h3>Historial de cambios</h3><ul class="timeline">${v.history.map(h => `<li><small class="muted">${L.dt(h.at)} · ${x(h.user_name || "Sistema")}</small><br>${x(h.summary)}</li>`).join("") || "<li class='muted'>Sin cambios registrados.</li>"}</ul></div>`;
+    }
+    return "";
+  }
+  function photoTile(p, i, n) {
+    const w = L.can("vehicles.write");
+    return `<figure class="ph-tile ${p.is_main ? "main" : ""}" draggable="${w}" data-id="${p.id}">
+      <a href="${x(p.url)}" target="_blank" rel="noopener"><img src="${x(p.thumb)}" alt="Foto ${i + 1}" loading="lazy"></a>
+      ${p.is_main ? `<span class="badge green ph-main">Principal</span>` : ""}
+      ${w ? `<figcaption><button class="icon-btn sm" data-move="-1" aria-label="Mover antes" ${i === 0 ? "disabled" : ""}>←</button><button class="icon-btn sm" data-move="1" aria-label="Mover después" ${i === n - 1 ? "disabled" : ""}>→</button>
+        ${p.is_main ? "" : `<button class="link small" data-main="${p.id}">Principal</button>`}<button class="link danger small" data-delphoto="${p.id}">Quitar</button></figcaption>` : ""}</figure>`;
+  }
+
+  L.views.vehiculo.after = (m, r) => {
+    const v = L._v; const id = v.id;
+    const dd = $("[data-dd]", m); dd?.addEventListener("click", () => dd.nextElementSibling.classList.toggle("hidden"));
+    $$("[data-status]", m).forEach(b => b.addEventListener("click", async () => {
+      const to = b.dataset.status;
+      try { await L.post(`/api/vehicles/${id}/status`, { status: to }); L.toast("Estado actualizado: " + L.meta.enums.vehicle_statuses[to]); L.render(); }
+      catch (e) {
+        if (e.details?.can_force && await L.confirm(`${x(e.message)}<br><br>¿Publicar igual?`, { ok: "Publicar igual" })) {
+          await L.post(`/api/vehicles/${id}/status`, { status: to, force: true }).then(() => { L.toast("Publicado"); L.render(); }, L.fail);
+        } else if (!e.details?.can_force) L.fail(e);
+      }
+    }));
+    $("[data-reserve]", m)?.addEventListener("click", () => L.actions.newReservation({ vehicle: v }));
+    $("[data-sell]", m)?.addEventListener("click", () => L.actions.newSale({ vehicle: v }));
+    $("[data-print]", m)?.addEventListener("click", () => printVehicle(v));
+    $("[data-delete]", m)?.addEventListener("click", async () => {
+      const reason = await L.confirm("La unidad se dará de baja (baja lógica: queda en el historial y se puede restaurar).", { danger: true, ok: "Dar de baja", input: "Motivo" });
+      if (reason) await L.del(`/api/vehicles/${id}`, { reason }).then(() => { L.toast("Unidad dada de baja"); L.render(); }, L.fail);
+    });
+    $("[data-restore]", m)?.addEventListener("click", () => L.post(`/api/vehicles/${id}/restore`).then(() => { L.toast("Unidad restaurada"); L.render(); }, L.fail));
+    $("[data-edit]", m)?.addEventListener("click", () => L.formModal({ title: `Editar ${v.code}`, wide: true, fields: vehicleForm(v),
+      onOpen: f => bindVehicleForm(f), submit: async d => { const res = await L.put(`/api/vehicles/${id}`, vehiclePayload(d)); L.toast(res.changed ? "Cambios guardados" : "Sin cambios"); L.render(); } }));
+    // Fotos
+    const upload = async (files, visibility) => {
+      const prog = $(".upl-progress", m); let ok = 0; const list = Array.from(files);
+      if (prog) prog.classList.remove("hidden");
+      for (let i = 0; i < list.length; i++) {
+        if (prog) prog.textContent = `Subiendo ${i + 1} de ${list.length}…`;
+        try { const img = await L.resizeImage(list[i]); await L.post(`/api/vehicles/${id}/photos`, { ...img, visibility, category: visibility === "private" ? "ingreso" : "exterior" }); ok++; }
+        catch (e) { L.fail(e); }
+      }
+      if (ok) L.toast(`${ok} foto(s) subida(s)`); L.render();
+    };
+    $$("[data-up]", m).forEach(inp => inp.addEventListener("change", () => upload(inp.files, inp.dataset.up)));
+    const drop = $("[data-drop]", m);
+    if (drop && L.can("vehicles.write")) {
+      ["dragover", "dragenter"].forEach(ev => drop.addEventListener(ev, e => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); drop.classList.add("over"); } }));
+      ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, () => drop.classList.remove("over")));
+      drop.addEventListener("drop", e => { e.preventDefault(); if (e.dataTransfer.files.length) upload(e.dataTransfer.files, "public"); });
+    }
+    const grid = $("[data-sortable]", m);
+    if (grid && L.can("vehicles.write")) {
+      let dragEl = null;
+      const saveOrder = () => L.put(`/api/vehicles/${id}/photos/order`, { ids: $$(".ph-tile", grid).map(t => Number(t.dataset.id)) }).then(() => { L.toast("Orden guardado"); L.render(); }, L.fail);
+      grid.addEventListener("dragstart", e => { dragEl = e.target.closest(".ph-tile"); dragEl?.classList.add("dragging"); });
+      grid.addEventListener("dragover", e => { if (!dragEl) return; e.preventDefault(); const t = e.target.closest(".ph-tile"); if (t && t !== dragEl) { const rect = t.getBoundingClientRect(); grid.insertBefore(dragEl, (e.clientX - rect.left) > rect.width / 2 ? t.nextSibling : t); } });
+      grid.addEventListener("dragend", () => { if (dragEl) { dragEl.classList.remove("dragging"); dragEl = null; saveOrder(); } });
+      $$("[data-move]", grid).forEach(b => b.addEventListener("click", () => {
+        const t = b.closest(".ph-tile"); const dir = Number(b.dataset.move);
+        if (dir < 0 && t.previousElementSibling) grid.insertBefore(t, t.previousElementSibling); else if (dir > 0 && t.nextElementSibling) grid.insertBefore(t.nextElementSibling, t);
+        saveOrder();
+      }));
+    }
+    $$("[data-main]", m).forEach(b => b.addEventListener("click", () => L.post(`/api/files/${b.dataset.main}/main`).then(() => { L.toast("Foto principal actualizada"); L.render(); }, L.fail)));
+    $$("[data-delphoto]", m).forEach(b => b.addEventListener("click", async () => { if (await L.confirm("¿Quitar esta foto?", { danger: true, ok: "Quitar" })) L.del(`/api/files/${b.dataset.delphoto}`).then(() => { L.toast("Foto quitada"); L.render(); }, L.fail); }));
+    // Inspecciones
+    $$("[data-new-insp]", m).forEach(b => b.addEventListener("click", async () => { try { const r2 = await L.post(`/api/vehicles/${id}/inspections`, { kind: b.dataset.newInsp }); L.openInspection(r2.id); } catch (e) { L.fail(e); } }));
+    $$("[data-open-insp]", m).forEach(b => b.addEventListener("click", () => L.openInspection(Number(b.dataset.openInsp))));
+    if (r.sub === "inspeccion" && v.inspections[0]?.result === "pendiente" && sessionStorage.getItem("insp-opened") !== String(v.inspections[0].id)) { sessionStorage.setItem("insp-opened", v.inspections[0].id); L.openInspection(v.inspections[0].id); }
+    // Gastos
+    $("[data-new-exp]", m)?.addEventListener("click", () => L.actions.newExpense({ vehicle: v }));
+    $$("[data-pay-exp]", m).forEach(b => b.addEventListener("click", () => L.actions.payExpense((v.expenses || []).find(e => e.id === Number(b.dataset.payExp)))));
+    $$("[data-void-exp]", m).forEach(b => b.addEventListener("click", async () => { const reason = await L.confirm("¿Anular este gasto?", { danger: true, ok: "Anular", input: "Motivo" }); if (reason) L.post(`/api/expenses/${b.dataset.voidExp}/void`, { reason }).then(() => { L.toast("Gasto anulado"); L.render(); }, L.fail); }));
+    // Precio
+    $("[data-price]", m)?.addEventListener("click", () => L.formModal({ title: "Cambiar precio", fields: `<div class="grid2">${fld("list_price", "Precio de publicación", v.list_price, { type: "number", min: 0, required: true })}${v.min_price !== undefined ? fld("min_price", "Precio mínimo", v.min_price, { type: "number", min: 0 }) : ""}</div><p class="muted small">El cambio queda registrado en el historial de precios y se refleja en el sitio público.</p>`,
+      submit: async d => { await L.put(`/api/vehicles/${id}`, d); L.toast("Precio actualizado"); L.render(); } }));
+    $("[data-ref]", m)?.addEventListener("click", () => L.formModal({ title: "Referencia de mercado", fields: `<div class="grid2">${fld("source", "Fuente", "", { ph: "Ej: aviso en portal, guía de precios" })}${fld("url", "Enlace", "", { type: "url", ph: "https://" })}${fld("price", "Precio", "", { type: "number", required: true })}${fld("currency", "Moneda", v.currency, { type: "select", options: ["ARS", "USD"], empty: false })}${fld("year", "Año", v.year, { type: "number" })}${fld("km", "Km", "", { type: "number" })}</div>${fld("notes", "Nota", "", { full: true })}`,
+      submit: async d => { await L.post(`/api/vehicles/${id}/market-refs`, d); L.toast("Referencia agregada"); L.render(); } }));
+    $$("[data-delref]", m).forEach(b => b.addEventListener("click", () => L.del(`/api/market-refs/${b.dataset.delref}`).then(() => L.render(), L.fail)));
+    $("[data-new-task]", m)?.addEventListener("click", () => L.actions.newTask({ vehicle_id: id, type: "preparacion" }));
+    $("[data-new-lead]", m)?.addEventListener("click", () => L.actions.newLead({ vehicle: v }));
+    L.bindTaskRows(m); L.bindDocs(m);
+  };
+
+  // ---------- Inspección (modal completo) ----------
+  L.openInspection = async id => {
+    const ins = await L.get("/api/inspections/" + id).catch(L.fail); if (!ins) return;
+    const SRC = { manual: ["Dato cargado", "gray"], interna: ["Revisión interna", "blue"], oficial: ["Verificación oficial", "purple"] };
+    const sections = {}; ins.items.forEach(i => (sections[i.section] = sections[i.section] || []).push(i));
+    const opts = [["pendiente", "Pendiente"], ["ok", "OK"], ["observado", "Observado"], ["mal", "Mal / rechaza"], ["na", "No aplica"]];
+    const body = `<form class="form insp" novalidate>
+      <p class="muted">${x(ins.vehicle.code)} · ${x(ins.vehicle.brand)} ${x(ins.vehicle.model)} ${ins.vehicle.year || ""} · Dominio ${x(ins.vehicle.plate || "—")} · VIN ${x(ins.vehicle.vin || "—")}</p>
+      <fieldset><legend>Recepción</legend><div class="grid3">
+        ${fld("performed_at", "Fecha y hora", (ins.performed_at || "").slice(0, 16), { type: "datetime-local" })}
+        ${fld("delivered_by_name", "Entregado por (nombre)", ins.delivered_by_name)}${fld("delivered_by_doc", "Documento", ins.delivered_by_doc)}${fld("delivered_by_phone", "Teléfono", ins.delivered_by_phone, { type: "tel" })}
+        ${fld("km_observed", "Km observado", ins.km_observed, { type: "number", step: 1 })}${fld("keys_count", "Cantidad de llaves", ins.keys_count, { type: "number", step: 1 })}
+        ${fld("fuel_level", "Nivel de combustible", ins.fuel_level, { type: "select", options: ["Reserva", "1/4", "1/2", "3/4", "Lleno"] })}
+      </div><p class="muted small">Recibió: ${x(ins.performed_by_name || L.user.name)}</p></fieldset>
+      ${Object.entries(sections).map(([sec, items]) => `<fieldset><legend>${x(sec)}</legend>${items.map(i => `<div class="insp-row" data-item="${i.id}">
+        <div class="insp-label">${x(i.label)} ${L.badge(SRC[i.source][0], SRC[i.source][1])}</div>
+        <div class="insp-ctrl"><select name="st_${i.id}" aria-label="Estado de ${x(i.label)}">${opts.map(([k, l]) => `<option value="${k}" ${i.status === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <input name="note_${i.id}" value="${x(i.note || "")}" placeholder="Observación" aria-label="Observación">
+        ${i.source === "oficial" ? `<input name="ref_${i.id}" value="${x(i.reference || "")}" placeholder="N° de informe / comprobante" aria-label="Comprobante">` : ""}</div></div>`).join("")}</fieldset>`).join("")}
+      <fieldset><legend>Ítems adicionales</legend><div data-extra></div><button type="button" class="link" data-add-item>+ Agregar ítem al checklist de esta unidad</button></fieldset>
+      <fieldset><legend>Fotos y archivos de la inspección (privados)</legend>
+        <div class="photos">${ins.files.map(f => `<figure class="ph-tile"><a href="${x(f.url)}" target="_blank" rel="noopener">${f.mime.startsWith("image/") ? `<img src="${x(f.thumb)}" alt="">` : "📄 " + x(f.original_name)}</a><figcaption>${x(f.category || "")}</figcaption></figure>`).join("") || "<p class='muted'>Sin archivos.</p>"}</div>
+        <label class="fld">Categoría<select data-icat>${["Exterior", "Interior", "Tablero", "Dominio", "Daños", "Documentación", "Otro"].map(c => `<option>${c}</option>`).join("")}</select></label>
+        <label class="btn small ghost upl">Agregar fotos o PDF<input type="file" multiple accept="image/*,application/pdf" data-ifiles hidden></label></fieldset>
+      <fieldset><legend>Tareas necesarias antes de publicar</legend><div data-tasks></div><button type="button" class="link" data-add-task>+ Agregar tarea</button></fieldset>
+      <fieldset><legend>Resultado de la revisión interna</legend><div class="grid2">
+        ${fld("result", "Resultado", ins.result, { type: "select", empty: false, options: [["pendiente", "En curso"], ["aprobado", "Aprobado"], ["con_observaciones", "Aprobado con observaciones"], ["rechazado", "Rechazado"]] })}</div>
+        ${fld("notes", "Observaciones generales, daños y detalles visibles", ins.notes, { type: "textarea", full: true, rows: 3 })}</fieldset>
+      <p class="form-err" role="alert"></p>
+      <div class="modal-foot inline"><button type="button" class="btn ghost" data-print-insp>Imprimir</button><button type="button" class="btn ghost" data-close>Cerrar</button><button class="btn" type="submit">Guardar inspección</button></div></form>`;
+    L.modal({ title: `Inspección de ${{ ingreso: "ingreso", periodica: "revisión periódica", entrega: "entrega" }[ins.kind]}`, wide: true, body, onOpen: (mo, close) => {
+      const f = $("form", mo);
+      $("[data-add-item]", f).addEventListener("click", () => $("[data-extra]", f).insertAdjacentHTML("beforeend", `<div class="grid3 extra-item"><input placeholder="Sección" data-x="section" value="Otros"><input placeholder="Ítem" data-x="label"><select data-x="status">${opts.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>`));
+      $("[data-add-task]", f).addEventListener("click", () => $("[data-tasks]", f).insertAdjacentHTML("beforeend", `<div class="grid3 task-item"><input placeholder="Tarea (ej: cambiar cubiertas)" data-t="title"><select data-t="priority"><option value="media">Prioridad media</option><option value="alta">Alta</option><option value="baja">Baja</option></select><input type="date" data-t="due_at"><select data-t="assigned_user_id"><option value="">Responsable</option>${L.userOptions().map(([i, n]) => `<option value="${i}">${x(n)}</option>`).join("")}</select></div>`));
+      $("[data-ifiles]", f).addEventListener("change", async e => { if (await L.uploadDocs("inspection", id, Array.from(e.target.files), $("[data-icat]", f).value)) { close(); L.openInspection(id); } });
+      $("[data-print-insp]", f).addEventListener("click", () => printInspection(ins));
+      f.addEventListener("submit", async e => {
+        e.preventDefault(); const d = L.formData(f); const err = $(".form-err", f);
+        const payload = { ...d, items: ins.items.map(i => ({ id: i.id, status: d["st_" + i.id], note: d["note_" + i.id], reference: d["ref_" + i.id] })),
+          new_items: $$(".extra-item", f).map(r => ({ section: $("[data-x=section]", r).value, label: $("[data-x=label]", r).value, status: $("[data-x=status]", r).value })).filter(i => i.label),
+          tasks: $$(".task-item", f).map(r => ({ title: $("[data-t=title]", r).value, priority: $("[data-t=priority]", r).value, due_at: $("[data-t=due_at]", r).value, assigned_user_id: $("[data-t=assigned_user_id]", r).value })).filter(t => t.title) };
+        try { await L.put("/api/inspections/" + id, payload); L.toast("Inspección guardada"); close(); L.render(); } catch (ex) { err.textContent = ex.message; err.scrollIntoView({ block: "center" }); }
+      });
+    } });
+  };
+  function printInspection(ins) {
+    const SRC = { manual: "Dato cargado", interna: "Revisión interna", oficial: "Verificación oficial" };
+    const ST = { pendiente: "Pendiente", ok: "OK", observado: "Observado", mal: "Mal", na: "N/A" };
+    L.print("Inspección " + ins.vehicle.code, `<h2>Informe de inspección de ${x(ins.kind)} — ${x(ins.vehicle.code)}</h2>
+      <p><b>${x(ins.vehicle.brand)} ${x(ins.vehicle.model)}</b> ${ins.vehicle.year || ""} · Dominio ${x(ins.vehicle.plate || "—")} · VIN ${x(ins.vehicle.vin || "—")}<br>
+      Fecha: ${L.dt(ins.performed_at)} · Recibió: ${x(ins.performed_by_name || "")} · Entregó: ${x(ins.delivered_by_name || "—")} ${x(ins.delivered_by_doc || "")}<br>
+      Km observado: ${ins.km_observed ?? "—"} · Llaves: ${ins.keys_count ?? "—"} · Combustible: ${x(ins.fuel_level || "—")}</p>
+      <table><thead><tr><th>Sección</th><th>Ítem</th><th>Tipo</th><th>Estado</th><th>Observación / comprobante</th></tr></thead><tbody>
+      ${ins.items.map(i => `<tr><td>${x(i.section)}</td><td>${x(i.label)}</td><td>${SRC[i.source]}</td><td>${ST[i.status]}</td><td>${x([i.note, i.reference].filter(Boolean).join(" · "))}</td></tr>`).join("")}</tbody></table>
+      <p><b>Resultado:</b> ${x(ins.result.replace("_", " "))}<br>${x(ins.notes || "")}</p>
+      <p class="muted">Las verificaciones oficiales se registran manualmente con el comprobante indicado; este informe no constituye una verificación oficial.</p>
+      <div class="sig"><div>Firma de quien entrega</div><div>Firma de quien recibe</div></div>`);
+  }
+  function printVehicle(v) {
+    L.print("Ficha " + v.code, `<h2>${x(v.brand)} ${x(v.model)} ${x(v.version || "")} ${v.year || ""}</h2>
+      <p>Código ${x(v.code)} · Dominio ${x(v.plate || "—")} · ${v.km !== null ? L.num(v.km) + " km" : ""}</p>
+      ${v.main_photo ? `<img src="${location.origin}${x(v.photos.find(p => p.is_main)?.url || v.main_photo)}" style="max-width:420px;border-radius:6px">` : ""}
+      <table><tbody>${[["Combustible", v.fuel], ["Transmisión", v.transmission], ["Motor", v.engine], ["Color", v.color], ["Carrocería", v.body_type], ["Puertas", v.doors], ["Tracción", v.traction]].filter(r => r[1]).map(r => `<tr><th>${r[0]}</th><td>${x(r[1])}</td></tr>`).join("")}</tbody></table>
+      <h2>Precio</h2><p style="font-size:22px"><b>${money(v.list_price, v.currency)}</b></p>
+      ${v.features.length ? `<h2>Equipamiento</h2><p>${v.features.map(x).join(" · ")}</p>` : ""}
+      ${v.description ? `<h2>Descripción</h2><p>${x(v.description)}</p>` : ""}`);
+  }
+
+  // ---------- Tareas (compartido) ----------
+  L.tasksTable = (rows) => L.table(rows, [
+    { l: "", f: t => `<input type="checkbox" data-done="${t.id}" ${t.status === "hecha" ? "checked" : ""} ${["cancelada"].includes(t.status) ? "disabled" : ""} aria-label="Marcar hecha">` },
+    { l: "Tarea", f: t => `<span class="${t.status === "hecha" ? "done" : ""}">${x(t.title)}</span>${L.demo(t)}<br><small class="muted">${x({ tarea: "Tarea", preparacion: "Preparación", visita: "Visita", prueba_manejo: "Prueba de manejo", llamada: "Llamada", entrega: "Entrega", documentacion: "Documentación", posventa: "Posventa" }[t.type] || t.type)}${t.vehicle_code ? " · " + x(t.vehicle_code) : ""}${t.customer_name ? " · " + x(t.customer_name) : ""}${t.sale_number ? " · " + x(t.sale_number) : ""}</small>` },
+    { l: "Vence", f: t => `<span class="${t.due_at && t.due_at.slice(0, 10) < L.today() && !["hecha", "cancelada"].includes(t.status) ? "neg" : ""}">${L.dt(t.due_at)}</span>` },
+    { l: "Prioridad", f: t => L.badge(t.priority, { alta: "red", media: "amber", baja: "gray" }[t.priority]) },
+    { l: "Responsable", f: t => x(t.assigned_name || "—") },
+    { l: "Estado", f: t => L.badge({ pendiente: "Pendiente", en_curso: "En curso", hecha: "Hecha", cancelada: "Cancelada" }[t.status], { pendiente: "amber", en_curso: "blue", hecha: "green", cancelada: "gray" }[t.status]) },
+    { l: "", f: t => `<button class="link small" data-edit-task="${t.id}">Editar</button>` }
+  ], { empty: "Sin tareas." });
+  L.bindTaskRows = root => {
+    $$("[data-done]", root).forEach(c => c.addEventListener("change", () => L.put("/api/tasks/" + c.dataset.done, { status: c.checked ? "hecha" : "pendiente" }).then(() => { L.toast(c.checked ? "Tarea completada" : "Tarea reabierta"); L.invalidateCounts(); L.render(); }, L.fail)));
+    $$("[data-edit-task]", root).forEach(b => b.addEventListener("click", async () => {
+      const t = (await L.get("/api/tasks?status=todas")).rows.find(r => r.id === Number(b.dataset.editTask)); if (t) L.actions.newTask(t);
+    }));
+  };
+})(window.L);
