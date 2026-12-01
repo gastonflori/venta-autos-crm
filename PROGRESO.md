@@ -77,14 +77,19 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - **Bugs corregidos en reportes:** los conteos se mostraban con formato de dinero ("$ 2" en Consultas); ahora el formato de dinero se aplica solo a filas con moneda y la conversión se muestra en %. El origen en el reporte de ventas aparecía como código interno; ahora se muestra con su etiqueta.
 - **Probado:** 23 pruebas E2E y revisión en el navegador de los 6 reportes.
 
+### Ciclo 7 (01/12/2026): reservas y celular
+- **Comprobante de seña imprimible:** se ofrece al crear una reserva con seña y queda disponible en la lista de reservas.
+- **Celular:** el botón de guardar queda fijo abajo en los formularios de los modales y en el formulario de ingreso, así no hace falta bajar hasta el final.
+- **Probado:** reserva completa desde un celular de 390 px (botón visible sin scrollear, selector de cliente, seña y comprobante generado) y 23 pruebas E2E.
+
 ## Tareas priorizadas
 
-1. Rendimiento: el tablero calcula coincidencias y economía unidad por unidad; con más de ~300 unidades conviene cachear o calcular por consulta SQL.
-2. Ficha pública: mostrar "VTV vigente" como dato de confianza (opcional, configurable).
-3. Panel en celular: revisar formularios largos (venta e ingreso) con teclado en pantalla y botón de guardar fijo.
-4. Comprobante de seña imprimible al registrar la reserva.
+1. Rendimiento: el tablero calcula coincidencias y economía unidad por unidad; con más de ~300 unidades conviene cachear o calcular por consulta SQL. Medir con 500 unidades demo.
+2. Ficha pública: mostrar "VTV vigente" como dato de confianza (opcional, configurable en Sitio).
+3. Tabla de stock en celular: acciones rápidas (cambiar estado, compartir enlace) sin entrar a la ficha.
+4. Integraciones que requieren credenciales (bloqueadas): WhatsApp Business API, SMTP, Mercado Libre, ARCA, y respaldo de volumen de Railway (plan Pro).
 7. Integraciones que requieren credenciales (documentadas en el README): WhatsApp API, SMTP, Mercado Libre, ARCA.
 
 ## Próxima tarea exacta
 
-Ciclo 7, tarea 4: comprobante de seña imprimible al registrar la reserva (y desde la lista de reservas), con datos de la unidad, el cliente, el importe, el vencimiento y las condiciones.
+Ciclo 8, tarea 1: prueba de rendimiento con 500 unidades y 2.000 clientes (script en `scripts/`), medir `/api/dashboard`, `/api/vehicles` y `/autos`, y optimizar lo que supere los 300 ms.

@@ -72,7 +72,8 @@
       submit: async d => {
         const body = { ...d, ...L.pickerValue(d) }; if (!body.customer_id && !body.customer) throw new Error("Elegí el cliente");
         if (Number(d.deposit_amount) > 0 && !d.account_id) throw new Error("Indicá en qué caja ingresa la seña");
-        await L.post("/api/reservations", body); L.toast("Reserva registrada. La unidad quedó como Reservada."); L.invalidateCounts(); L.render();
+        const created = await L.post("/api/reservations", body); L.toast("Reserva registrada. La unidad quedó como Reservada."); L.invalidateCounts(); L.render();
+        if (Number(d.deposit_amount) > 0) setTimeout(async () => { if (await L.confirm("¿Imprimir el comprobante de seña?", { ok: "Imprimir" })) { const all = (await L.get("/api/reservations")).rows; const r0 = all.find(z => z.id === created.id); if (r0) printDeposit(r0); } }, 60);
       } });
   };
 
@@ -335,7 +336,7 @@
         ${L.table(d.rows, [{ l: "Fecha", f: x2 => date(x2.date) }, { l: "Unidad", f: x2 => `<a href="#/vehiculo/${x2.vehicle_id}">${x(x2.vehicle_code)}</a> ${x(x2.vehicle_title)}` }, { l: "Cliente", f: x2 => `<a href="#/cliente/${x2.customer_id}">${x(x2.customer_name)}</a>${L.demo(x2)}` }, { l: "Vendedor", f: x2 => x(x2.seller_name || "") },
           { l: "Seña", cls: "r", f: x2 => money(x2.deposit_amount, x2.currency) }, { l: "Vence", f: x2 => `<span class="${x2.status === "activa" && x2.expires_at <= L.today(2) ? "warn-t" : ""}">${date(x2.expires_at)}</span>` },
           { l: "Estado", f: x2 => L.badge(x2.status, { activa: "purple", vencida: "red", cancelada: "gray", aplicada: "green" }[x2.status]) + (x2.deposit_outcome && x2.status === "cancelada" ? `<br><small>Seña ${x(x2.deposit_outcome)}</small>` : "") },
-          { l: "", f: x2 => ["activa", "vencida"].includes(x2.status) ? `${x2.customer_phone ? `<a class="link small" target="_blank" rel="noopener" href="${x(waUrl(x2.customer_phone, L.tpl("reserva", { nombre: L.first(x2.customer_name), vehiculo: x2.vehicle_title, detalle: date(x2.expires_at) })))}">Avisar</a> ` : ""}${L.can("deals.write") ? `<button class="btn small" data-sell="${x2.vehicle_id}">Vender</button> <button class="link small" data-extend="${x2.id}">Prorrogar</button>` : ""} ${L.can("deals.cancel") ? `<button class="link danger small" data-cancel-res="${x2.id}">Cancelar</button>` : ""}` : (x2.sale_id ? `<a href="#/venta/${x2.sale_id}">Ver venta</a>` : "") }], { empty: "Sin reservas." })}`;
+          { l: "", f: x2 => ["activa", "vencida"].includes(x2.status) ? `${x2.customer_phone ? `<a class="link small" target="_blank" rel="noopener" href="${x(waUrl(x2.customer_phone, L.tpl("reserva", { nombre: L.first(x2.customer_name), vehiculo: x2.vehicle_title, detalle: date(x2.expires_at) })))}">Avisar</a> ` : ""}${L.can("deals.write") ? `<button class="btn small" data-sell="${x2.vehicle_id}">Vender</button> <button class="link small" data-extend="${x2.id}">Prorrogar</button>` : ""} ${L.can("deals.cancel") ? `<button class="link danger small" data-cancel-res="${x2.id}">Cancelar</button>` : ""}` : (x2.sale_id ? `<a href="#/venta/${x2.sale_id}">Ver venta</a>` : "") + (x2.deposit_amount > 0 ? ` <button class="link small" data-dep="${x2.id}">Comprobante</button>` : "") }], { empty: "Sin reservas." })}`;
       L._res = d.rows;
     } else {
       const d = await L.get("/api/sales" + L.qs({ status: r.q.status, from: r.q.from, to: r.q.to }));
@@ -355,6 +356,7 @@
     $("[data-new-res]", m)?.addEventListener("click", () => L.actions.newReservation());
     $("[data-new-sale]", m)?.addEventListener("click", () => L.actions.newSale());
     $$("[data-sell]", m).forEach(b => b.addEventListener("click", async () => { const v = await L.get("/api/vehicles/" + b.dataset.sell); L.actions.newSale({ vehicle: v }); }));
+    $$("[data-dep]", m).forEach(b => b.addEventListener("click", () => printDeposit(L._res.find(z => z.id === Number(b.dataset.dep)))));
     $$("[data-extend]", m).forEach(b => b.addEventListener("click", () => { const res = L._res.find(z => z.id === Number(b.dataset.extend)); L.formModal({ title: "Prorrogar reserva", fields: `${fld("expires_at", "Nuevo vencimiento", res.expires_at, { type: "date", required: true })}${fld("conditions", "Condiciones", res.conditions, { type: "textarea", full: true })}`, submit: async d => { await L.put("/api/reservations/" + res.id, d); L.toast("Reserva prorrogada"); L.render(); } }); }));
     $$("[data-cancel-res]", m).forEach(b => b.addEventListener("click", () => {
       const res = L._res.find(z => z.id === Number(b.dataset.cancelRes));
@@ -431,6 +433,15 @@
     $$("[data-pay-exp]", m).forEach(b => b.addEventListener("click", () => L.actions.payExpense(s.expenses.find(ex => ex.id === Number(b.dataset.payExp)))));
     L.bindTaskRows(m); L.bindDocs(m);
   };
+  function printDeposit(r) {
+    L.print("Comprobante de seña " + r.id, `<h2>Comprobante de seña — Reserva N° ${String(r.id).padStart(5, "0")}</h2>
+      <p>Fecha: ${date(r.date)}</p>
+      <p>Recibimos de <b>${x(r.customer_name)}</b> la suma de <b>${money(r.deposit_amount, r.currency, true)}</b> en concepto de seña por la unidad <b>${x(r.vehicle_title)}</b> (código ${x(r.vehicle_code)}).</p>
+      <table><tbody><tr><th>Precio acordado</th><td>${r.agreed_price ? money(r.agreed_price, r.currency) : "—"}</td></tr><tr><th>Vencimiento de la reserva</th><td>${date(r.expires_at)}</td></tr>
+      <tr><th>Vendedor</th><td>${x(r.seller_name || "")}</td></tr><tr><th>Condiciones</th><td>${x(r.conditions || "—")}</td></tr></tbody></table>
+      <p class="muted">La seña se aplica al precio de la unidad al concretarse la operación. Las condiciones de devolución son las indicadas arriba.</p>
+      <div class="sig"><div>Firma del cliente</div><div>Recibí conforme — ${x(L.meta.settings.business.name)}</div></div>`);
+  }
   function printSale(s) {
     const sm = s.summary;
     L.print("Venta " + s.number, `<h2>Resumen de operación ${x(s.number)} — ${date(s.date)}</h2>
