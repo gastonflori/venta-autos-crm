@@ -441,7 +441,8 @@
     L._inst = d.rows;
     return `<div class="page wide"><div class="page-head"><h1>Cuotas y cobranzas</h1></div>${cuotasTabs(tab)}
       <div class="chips">${[["vencidas", "Vencidas"], ["proximas", `Vencen en ${L.meta.settings.commercial.installment_alert_days} días`], ["pendientes", "Todas las impagas"], ["todas", "Todas"]].map(([k, l]) => `<button class="chip ${f === k ? "on" : ""}" data-f="${k}">${l}</button>`).join("")}</div>
-      <p class="muted">${Object.entries(d.totals).map(([c, t]) => `${t.count} cuota(s) · saldo ${money(t.balance, c)}`).join(" · ") || "Sin cuotas en esta vista."}</p>
+      <div class="row wrap-row"><p class="muted">${Object.entries(d.totals).map(([c, t]) => `${t.count} cuota(s) · saldo ${money(t.balance, c)}`).join(" · ") || "Sin cuotas en esta vista."}</p>
+        ${["vencidas", "proximas"].includes(f) && d.rows.some(i => i.customer_phone && i.balance > 0.009) ? `<button class="btn small ghost" data-bulk>Recordar a todos por WhatsApp</button>` : ""}</div>
       ${L.table(d.rows, [{ l: "Vence", f: i => `<span class="${i.status === "vencida" ? "neg" : ""}">${date(i.due_date)}</span>` }, { l: "Cliente", f: i => `<a href="#/cliente/${i.customer_id}">${x(i.customer_name)}</a><br><small>${x(i.customer_phone || "")}</small>` },
         { l: "Operación", f: i => `<a href="#/venta/${i.sale_id}">${x(i.sale_number)}</a> · ${x(i.vehicle_title)}` }, { l: "Cuota", f: i => `${i.number}/${i.count}` }, { l: "Importe", cls: "r", f: i => money(i.amount, i.currency) }, { l: "Pagado", cls: "r", f: i => money(i.paid, i.currency) },
         { l: "Saldo", cls: "r", f: i => `<b>${money(i.balance, i.currency)}</b>` }, { l: "Estado", f: i => L.badge({ pagada: "Pagada", parcial: "Parcial", pendiente: "Pendiente", vencida: `Vencida ${i.days_overdue} d` }[i.status], { pagada: "green", parcial: "amber", pendiente: "gray", vencida: "red" }[i.status]) },
@@ -451,6 +452,21 @@
   const cuotasTabs = tab => `<nav class="tabs"><a href="#/cuotas" class="${tab === "cuotas" ? "on" : ""}">Cuotas</a><a href="#/cuotas?tab=saldos" class="${tab === "saldos" ? "on" : ""}">Saldos por operación</a></nav>`;
   L.views.cuotas.after = m => {
     $$("[data-f]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ filter: b.dataset.f })));
+    $("[data-bulk]", m)?.addEventListener("click", () => {
+      // Agrupa por cliente: un mensaje por persona con todas sus cuotas de esta vista.
+      const byC = new Map();
+      for (const i of L._inst.filter(z => z.customer_phone && z.balance > 0.009)) { const k = i.customer_id; byC.set(k, [...(byC.get(k) || []), i]); }
+      const biz = L.meta.settings.business.name;
+      const items = [...byC.values()].map(list => {
+        const c = list[0]; const total = {};
+        list.forEach(i => { total[i.currency] = (total[i.currency] || 0) + i.balance; });
+        const det = list.map(i => `cuota ${i.number}/${i.count} (${money(i.balance, i.currency)}, ${i.status === "vencida" ? "venció" : "vence"} el ${date(i.due_date)})`).join("; ");
+        return { c, url: L.waUrl(c.customer_phone, `Hola ${c.customer_name.split(" ")[0]}, te recordamos desde ${biz}: ${det}. Total ${L.moneyMap(total)}. Cualquier consulta, escribinos. ¡Gracias!`), n: list.length, total };
+      });
+      L.modal({ title: `Recordatorios (${items.length} cliente/s)`, body: `<p class="muted small">Abrí cada enlace: WhatsApp se abre con el mensaje listo para enviar. No se envía nada automáticamente.</p>
+        <ul class="docs">${items.map(it => `<li><a class="btn small wa" target="_blank" rel="noopener" href="${x(it.url)}" data-sent>Enviar</a> <b>${x(it.c.customer_name)}</b> · ${it.n} cuota(s) · ${L.moneyMap(it.total)}</li>`).join("")}</ul>`,
+        onOpen: mo => $$("[data-sent]", mo).forEach(a => a.addEventListener("click", () => { a.textContent = "Abierto ✓"; a.classList.add("ghost"); })) });
+    });
     $$("[data-cobrar]", m).forEach(b => b.addEventListener("click", async () => {
       const i = L._inst.find(z => z.id === Number(b.dataset.cobrar)); const s = await L.get("/api/sales/" + i.sale_id);
       L.actions.salePayment({ ...s, balance: s.summary.balance }, i);

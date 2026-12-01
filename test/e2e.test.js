@@ -313,3 +313,26 @@ test("Respaldo descargable", async () => {
   assert.equal(buf.slice(0, 15).toString(), "SQLite format 3");
   assert.equal((await req("administrativo", "GET", "/api/backup", null, true)).status, 403);
 });
+
+test("Ciclo 2: interesados compatibles y paginación del catálogo", async () => {
+  const c1 = await ok("admin", "POST", "/api/customers", { name: "Busca Ka", phone: "+54 9 342 777-0001", interests: "Ford Ka 2019 o similar" });
+  const c2 = await ok("admin", "POST", "/api/customers", { name: "Busca Ford", phone: "+54 9 342 777-0002", interests: "algo Ford" });
+  await ok("admin", "POST", "/api/customers", { name: "Busca Otro", phone: "+54 9 342 777-0003", interests: "Toyota Hilux" });
+  const csv = "Marca;Modelo;Año;Km;Moneda;Precio publicación\n" + Array.from({ length: 30 }, (_, i) => `Ford;Ka;2019;${10000 + i};ARS;${5000000 + i}`).join("\n");
+  const imp = await ok("admin", "POST", "/api/vehicles/import", { csv });
+  assert.equal(imp.created, 30);
+  const all = (await ok("admin", "GET", "/api/vehicles?status=ingresado&q=Ka")).rows;
+  const first = all[0];
+  const m = await ok("vendedor", "GET", `/api/vehicles/${first.id}/matches`);
+  const names = m.rows.map(r => r.name);
+  assert.ok(names.includes("Busca Ka") && names.includes("Busca Ford") && !names.includes("Busca Otro"));
+  assert.ok(m.rows[0].name === "Busca Ka", "el más específico primero");
+  for (const v of all) { await ok("admin", "POST", `/api/vehicles/${v.id}/status`, { status: "listo" }); await ok("admin", "POST", `/api/vehicles/${v.id}/status`, { status: "publicado", force: true }); }
+  const p1 = await (await req("anon", "GET", "/autos?marca=Ford", null, true)).text();
+  assert.ok(p1.includes("Página 1 de 2") && p1.includes("pagina=2"));
+  assert.equal((p1.match(/class="card"/g) || []).length, 24);
+  const p2 = await (await req("anon", "GET", "/autos?marca=Ford&pagina=2", null, true)).text();
+  assert.equal((p2.match(/class="card"/g) || []).length, 6);
+  assert.ok(p2.includes('content="noindex"'));
+  void c1; void c2;
+});

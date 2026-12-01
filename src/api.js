@@ -428,6 +428,40 @@ module.exports = function register(app) {
     ctx.res.end(data);
   });
 
+  // Interesados compatibles: clientes con consultas o intereses que coinciden con la unidad
+  r("GET", "/api/vehicles/:id/matches", { perm: "customers.read" }, ctx => {
+    const v = getOr404(ctx.db, "vehicles", ctx.params.id, "Vehículo no encontrado");
+    const norm = x => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const brand = norm(v.brand), model = norm(v.model), body = norm(v.body_type);
+    const scores = new Map();
+    const add = (cid, pts, reason) => { const e = scores.get(cid) || { score: 0, reasons: [] }; e.score += pts; if (!e.reasons.includes(reason)) e.reasons.push(reason); scores.set(cid, e); };
+    // Consultas por otras unidades de la misma marca/modelo (abiertas o descartadas en los últimos 180 días)
+    const since = new Date(Date.now() - 180 * 86400000).toISOString();
+    for (const l of ctx.db.prepare(`SELECT l.customer_id, l.status, l.lost_reason, x.brand, x.model, x.code FROM leads l JOIN vehicles x ON x.id = l.vehicle_id
+      WHERE l.vehicle_id <> ? AND l.created_at >= ? AND l.status <> 'vendido'`).all(v.id, since)) {
+      if (norm(l.model) === model && norm(l.brand) === brand) add(l.customer_id, 5, `Consultó por otro ${l.brand} ${l.model} (${l.code})${l.status === "descartado" ? ", descartado" + (l.lost_reason ? ": " + l.lost_reason : "") : ""}`);
+      else if (norm(l.brand) === brand) add(l.customer_id, 2, `Consultó por un ${l.brand} ${l.model}`);
+    }
+    for (const c of ctx.db.prepare("SELECT id, interests FROM customers WHERE deleted_at IS NULL AND interests IS NOT NULL AND interests <> ''").all()) {
+      const t = norm(c.interests);
+      if (model.length > 1 && new RegExp("\\b" + model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b").test(t)) add(c.id, 4, `Interés: "${c.interests.slice(0, 60)}"`);
+      else if (brand && t.includes(brand)) add(c.id, 2, `Interés: "${c.interests.slice(0, 60)}"`);
+      else if (body && t.includes(body.replace("-", ""))) add(c.id, 1, `Interés: "${c.interests.slice(0, 60)}"`);
+    }
+    // Excluir a quien ya tiene oportunidad abierta por esta unidad o la compró
+    const exclude = new Set(ctx.db.prepare(`SELECT customer_id FROM leads WHERE vehicle_id = ? UNION SELECT customer_id FROM sales WHERE vehicle_id = ? AND status <> 'anulada' UNION SELECT owner_customer_id FROM vehicles WHERE id = ? AND owner_customer_id IS NOT NULL`).all(v.id, v.id, v.id).map(r => r.customer_id));
+    const rows = [];
+    for (const [cid, e] of scores) {
+      if (exclude.has(cid)) continue;
+      const c = ctx.db.prepare("SELECT c.id, c.name, c.phone, c.email, c.assigned_user_id, c.is_demo, u.name AS assigned_name FROM customers c LEFT JOIN users u ON u.id = c.assigned_user_id WHERE c.id = ? AND c.deleted_at IS NULL").get(cid);
+      if (!c) continue;
+      if (ctx.user.role === "vendedor" && !ctx.can("leads.all") && c.assigned_user_id && c.assigned_user_id !== ctx.user.id) continue;
+      rows.push({ ...c, score: e.score, reasons: e.reasons });
+    }
+    rows.sort((a, b) => b.score - a.score);
+    return { rows: rows.slice(0, 30) };
+  });
+
   // Referencias de mercado (comparación de precios cargada manualmente)
   r("POST", "/api/vehicles/:id/market-refs", { perm: "vehicles.write" }, ctx => {
     const v = getOr404(ctx.db, "vehicles", ctx.params.id);

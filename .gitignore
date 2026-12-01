@@ -8,4 +8,4 @@
 *.log
 node_modules/
 data-local/
-lake-update.tgz
+lake-update*.tgz

@@ -13,9 +13,10 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 ## Cómo trabajar
 
 - Desarrollo: `npm start` (puerto 4174) y `npm test` (pruebas E2E, todas deben pasar).
-- Publicar desde el PC de Gastón: doble clic en `scripts\publicar.cmd`.
+- Publicar desde el PC de Gastón: copiar el paquete a la carpeta del proyecto (`device_commit_files` + `tar --overwrite -xzf`) y hacer doble clic en `scripts\publicar.cmd`.
   - Toma el mensaje de `scripts\.mensaje-commit.txt` y borra lo listado en `scripts\.borrar.txt`.
   - Hace commit y push, y escribe el resultado en `publicar.log`.
+- **Importante:** el push NO dispara el deploy solo (el webhook de GitHub hacia Railway no está activo). Después de cada push hay que ejecutar `connect-service-source` (repo `gastonflori/venta-autos-crm`, rama `main`) con el MCP de Railway, que despliega el último commit.
 - Verificar el deploy con el MCP de Railway (`list-deployments` y `get-logs`) y abrir el sitio.
 - Sin credenciales en el entorno de Claude:
   - No hay push directo a GitHub; se publica desde el PC.
@@ -44,16 +45,23 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
   - Script de publicación reutilizable.
 - **Probado:** reseteo (aplica una vez y no se repite) y las 18 pruebas E2E.
 
+### Ciclo 2 (01/12/2026): ventas
+- **Clientes que podrían estar interesados:** en Ficha → Consultas, coincidencias por consultas de la misma marca o modelo en los últimos 180 días y por intereses del cliente, con WhatsApp prearmado y botón "Crear oportunidad". Endpoint `/api/vehicles/:id/matches`; el vendedor solo ve sus clientes o los no asignados.
+- **Texto para publicar:** versiones para Marketplace/portales e Instagram, con hashtags, botón de copiar y fotos descargables.
+- **Fotos con la cámara:** botón "📷 Sacar foto" en fotos públicas, internas e inspección; aparece solo en pantallas táctiles.
+- **Catálogo:** paginado de 24 unidades por página; las páginas 2 en adelante llevan noindex.
+- **Cuotas:** "Recordar a todos por WhatsApp", un mensaje por cliente que agrupa sus cuotas vencidas o próximas.
+- **Probado:** 19 pruebas E2E (nueva: coincidencias y paginación con 30 unidades) y prueba en navegador de escritorio y celular, sin errores de JavaScript.
+
 ## Tareas priorizadas
 
-1. Interesados compatibles con cada unidad (clientes con intereses o consultas sobre la misma marca o modelo), con contacto por WhatsApp.
-2. Texto listo para publicar en otros canales (Marketplace, Instagram, portales), copiable, con las fotos descargables.
-3. Fotos desde la cámara del celular en ingreso e inspección.
-4. Paginación del catálogo público para muchos autos.
-5. Recordatorio de cuotas: mensaje masivo armado (enlaces wa.me) para las cuotas vencidas.
-6. Plantillas de mensajes de WhatsApp configurables.
+1. Plantillas de mensajes de WhatsApp configurables (saludo, seguimiento, recordatorio de cuota, unidad nueva).
+2. Alerta "unidad publicada con interesados compatibles" en el tablero.
+3. Liquidación de consignaciones: comprobante imprimible para el consignante al pagar.
+4. Recibos y estado de cuenta descargables desde el portal del cliente.
+5. Rendimiento: caché de cálculos del tablero si el stock supera ~500 unidades.
 7. Integraciones que requieren credenciales (documentadas en el README): WhatsApp API, SMTP, Mercado Libre, ARCA.
 
 ## Próxima tarea exacta
 
-Ciclo 2, tarea 1: "Interesados compatibles" en la ficha del vehículo.
+Ciclo 3, tarea 1: plantillas de WhatsApp configurables en Configuración → Listas, usadas en consultas, cuotas e interesados.

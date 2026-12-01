@@ -279,6 +279,7 @@
     if (L.can("deals.write") && ["publicado", "listo"].includes(v.status)) actionBtns.push(`<button class="btn ghost" data-reserve>Reservar</button>`);
     if (L.can("deals.write") && ["publicado", "listo", "reservado"].includes(v.status)) actionBtns.push(`<button class="btn" data-sell>Vender</button>`);
     if (["publicado", "reservado"].includes(v.status)) actionBtns.push(`<a class="btn ghost" href="/autos/${x(v.slug)}" target="_blank" rel="noopener">Ver en el sitio ↗</a>`);
+    if (["listo", "publicado", "reservado"].includes(v.status)) actionBtns.push(`<button class="btn ghost" data-adtext>Texto para publicar</button>`);
     actionBtns.push(`<button class="btn ghost" data-print>Imprimir ficha</button>`);
     if (L.can("vehicles.status") && !v.deleted_at && !["reservado", "vendido", "entregado"].includes(v.status)) actionBtns.push(`<button class="btn ghost danger" data-delete>Dar de baja</button>`);
     if (L.can("vehicles.status") && v.deleted_at) actionBtns.push(`<button class="btn" data-restore>Restaurar</button>`);
@@ -313,12 +314,12 @@
           ${v.internal_notes ? `<div class="card"><h3>Observaciones internas</h3><p class="pre">${x(v.internal_notes)}</p></div>` : ""}
           ${v.origin === "consignacion" && v.consignment_terms ? `<div class="card"><h3>Acuerdo de consignación</h3><p class="pre">${x(v.consignment_terms)}</p></div>` : ""}</div></div>`;
       }
-      case "fotos": return `<div class="card"><div class="card-head"><h3>Fotos públicas (sitio web)</h3>${L.can("vehicles.write") ? `<label class="btn small upl">Subir fotos<input type="file" accept="image/*" multiple data-up="public" hidden></label>` : ""}</div>
+      case "fotos": return `<div class="card"><div class="card-head"><h3>Fotos públicas (sitio web)</h3>${L.can("vehicles.write") ? `<div class="actions"><label class="btn small upl">Subir fotos<input type="file" accept="image/*" multiple data-up="public" hidden></label><label class="btn small ghost upl cam">📷 Sacar foto<input type="file" accept="image/*" capture="environment" data-up="public" hidden></label></div>` : ""}</div>
           <p class="muted small">Arrastrá para ordenar (o usá las flechas). La foto principal es la portada en el catálogo. Se optimizan automáticamente (máx. 1600 px). Se recomiendan al menos 3.</p>
           <div class="drop" data-drop="public">Soltá aquí las fotos o tocá "Subir fotos"</div>
           <div class="photos" data-sortable>${v.photos.filter(p => p.visibility === "public").map((p, i, arr) => photoTile(p, i, arr.length)).join("") || `<p class="muted">Todavía no hay fotos públicas.</p>`}</div>
           <div class="upl-progress hidden" aria-live="polite"></div></div>
-          <div class="card"><div class="card-head"><h3>Fotos internas (no se publican)</h3>${L.can("vehicles.write") ? `<label class="btn small ghost upl">Subir<input type="file" accept="image/*" multiple data-up="private" hidden></label>` : ""}</div>
+          <div class="card"><div class="card-head"><h3>Fotos internas (no se publican)</h3>${L.can("vehicles.write") ? `<div class="actions"><label class="btn small ghost upl">Subir<input type="file" accept="image/*" multiple data-up="private" hidden></label><label class="btn small ghost upl cam">📷 Sacar foto<input type="file" accept="image/*" capture="environment" data-up="private" hidden></label></div>` : ""}</div>
           <p class="muted small">Daños, tablero, documentación, dominio, detalles de ingreso.</p>
           <div class="photos">${v.photos.filter(p => p.visibility === "private").map(p => `<figure class="ph-tile"><a href="${x(p.url)}" target="_blank" rel="noopener"><img src="${x(p.thumb)}" alt="" loading="lazy"></a><figcaption>${x(p.category || "")}<button class="link danger small" data-delphoto="${p.id}">Quitar</button></figcaption></figure>`).join("") || `<p class="muted">Sin fotos internas.</p>`}</div></div>`;
       case "inspeccion": {
@@ -358,7 +359,10 @@
       }
       case "tareas": return `<div class="card"><div class="card-head"><h3>Tareas de preparación y seguimiento</h3><button class="btn small" data-new-task>+ Nueva tarea</button></div>${L.tasksTable(v.tasks)}</div>`;
       case "consultas": return `<div class="card"><div class="card-head"><h3>Consultas recibidas por esta unidad</h3>${L.can("leads.write") ? `<button class="btn small" data-new-lead>+ Registrar consulta</button>` : ""}</div>
-        ${L.table(v.leads, [{ l: "Fecha", f: l => L.dt(l.created_at) }, { l: "Cliente", f: l => `<a href="#/cliente/${l.customer_id}">${x(l.customer_name)}</a><br><small class="muted">${x(l.customer_phone || "")}</small>` }, { l: "Origen", k: "source" }, { l: "Estado", f: l => L.lstatus(l.status) }, { l: "Mensaje", f: l => `<small>${x((l.message || "").slice(0, 120))}</small>` }], { onRow: l => "#/consultas?lead=" + l.id, empty: "Sin consultas para esta unidad." })}</div>`;
+        ${L.table(v.leads, [{ l: "Fecha", f: l => L.dt(l.created_at) }, { l: "Cliente", f: l => `<a href="#/cliente/${l.customer_id}">${x(l.customer_name)}</a><br><small class="muted">${x(l.customer_phone || "")}</small>` }, { l: "Origen", k: "source" }, { l: "Estado", f: l => L.lstatus(l.status) }, { l: "Mensaje", f: l => `<small>${x((l.message || "").slice(0, 120))}</small>` }], { onRow: l => "#/consultas?lead=" + l.id, empty: "Sin consultas para esta unidad." })}</div>
+        <div class="card"><div class="card-head"><h3>Clientes que podrían estar interesados</h3></div>
+        <p class="muted small">Clientes que consultaron por la misma marca o modelo en los últimos 6 meses, o que lo anotaron entre sus intereses. Avisales cuando la unidad esté publicada.</p>
+        <div data-matches><p class="muted">Buscando coincidencias…</p></div></div>`;
       case "operacion": return `<div class="card"><h3>Reservas</h3>${L.table(v.reservations, [{ l: "Fecha", f: r => date(r.date) }, { l: "Cliente", f: r => x(r.customer_name) }, { l: "Seña", cls: "r", f: r => money(r.deposit_amount, r.currency) }, { l: "Vence", f: r => date(r.expires_at) }, { l: "Estado", f: r => L.badge(r.status, { activa: "purple", vencida: "red", cancelada: "gray", aplicada: "green" }[r.status]) }], { onRow: () => "#/operaciones?tab=reservas", empty: "Sin reservas." })}</div>
         <div class="card"><h3>Ventas</h3>${L.table(v.sales, [{ l: "Operación", k: "number" }, { l: "Fecha", f: s => date(s.date) }, { l: "Comprador", f: s => x(s.customer_name) }, { l: "Precio", cls: "r", f: s => money(s.final_price, s.currency) }, { l: "Estado", f: s => L.badge(s.status, { confirmada: "blue", entregada: "green", anulada: "gray" }[s.status]) }], { onRow: s => "#/venta/" + s.id, empty: "Sin ventas registradas." })}</div>`;
       case "documentos": return L.docsBlock("vehicle", v.id, v.documents, { title: "Documentación de la unidad", categories: ["Título", "Cédula", "Formulario 08", "Informe de dominio", "Verificación policial", "Informe de multas", "VTV", "Contrato de consignación", "Boleto de compra", "Otro"] });
@@ -446,6 +450,18 @@
     $$("[data-delref]", m).forEach(b => b.addEventListener("click", () => L.del(`/api/market-refs/${b.dataset.delref}`).then(() => L.render(), L.fail)));
     $("[data-new-task]", m)?.addEventListener("click", () => L.actions.newTask({ vehicle_id: id, type: "preparacion" }));
     $("[data-new-lead]", m)?.addEventListener("click", () => L.actions.newLead({ vehicle: v }));
+    const mbox = $("[data-matches]", m);
+    if (mbox) L.get(`/api/vehicles/${id}/matches`).then(res => {
+      const link = location.origin + "/autos/" + v.slug;
+      mbox.innerHTML = L.table(res.rows, [{ l: "Cliente", f: c => `<a href="#/cliente/${c.id}">${x(c.name)}</a>${L.demo(c)}<br><small class="muted">${x(c.phone || c.email || "")}</small>` },
+        { l: "Por qué", f: c => `<small>${c.reasons.map(x).join("<br>")}</small>` }, { l: "Vendedor", f: c => x(c.assigned_name || "—") },
+        { l: "", f: c => `${c.phone ? `<a class="btn small wa" target="_blank" rel="noopener" href="${x(L.waUrl(c.phone, `Hola ${c.name.split(" ")[0]}! Te escribo de ${L.meta.settings.business.name}: ingresó un ${v.brand} ${v.model} ${v.year || ""} que puede interesarte. ${["publicado", "reservado"].includes(v.status) ? "Mirá fotos y datos acá: " + link : "¿Querés que te pase fotos?"}`))}">WhatsApp</a>` : ""} ${L.can("leads.write") ? `<button class="btn small ghost" data-mk-lead="${c.id}">Crear oportunidad</button>` : ""}` }],
+        { empty: "No hay clientes con intereses coincidentes por ahora." });
+      $$("[data-mk-lead]", mbox).forEach(b => b.addEventListener("click", async () => {
+        try { await L.post("/api/leads", { customer_id: Number(b.dataset.mkLead), vehicle_id: id, source: "Seguimiento", message: "Oportunidad creada por coincidencia de intereses", assigned_user_id: L.user.role === "vendedor" ? L.user.id : undefined }); L.toast("Oportunidad creada"); L.render(); } catch (e) { L.fail(e); }
+      }));
+    }).catch(e => { mbox.innerHTML = `<p class="muted">${x(e.message)}</p>`; });
+    $("[data-adtext]", m)?.addEventListener("click", () => adText(v));
     L.bindTaskRows(m); L.bindDocs(m);
   };
 
@@ -472,7 +488,7 @@
       <fieldset><legend>Fotos y archivos de la inspección (privados)</legend>
         <div class="photos">${ins.files.map(f => `<figure class="ph-tile"><a href="${x(f.url)}" target="_blank" rel="noopener">${f.mime.startsWith("image/") ? `<img src="${x(f.thumb)}" alt="">` : "📄 " + x(f.original_name)}</a><figcaption>${x(f.category || "")}</figcaption></figure>`).join("") || "<p class='muted'>Sin archivos.</p>"}</div>
         <label class="fld">Categoría<select data-icat>${["Exterior", "Interior", "Tablero", "Dominio", "Daños", "Documentación", "Otro"].map(c => `<option>${c}</option>`).join("")}</select></label>
-        <label class="btn small ghost upl">Agregar fotos o PDF<input type="file" multiple accept="image/*,application/pdf" data-ifiles hidden></label></fieldset>
+        <div class="actions"><label class="btn small ghost upl">Agregar fotos o PDF<input type="file" multiple accept="image/*,application/pdf" data-ifiles hidden></label><label class="btn small ghost upl cam">📷 Sacar foto<input type="file" accept="image/*" capture="environment" data-ifiles hidden></label></div></fieldset>
       <fieldset><legend>Tareas necesarias antes de publicar</legend><div data-tasks></div><button type="button" class="link" data-add-task>+ Agregar tarea</button></fieldset>
       <fieldset><legend>Resultado de la revisión interna</legend><div class="grid2">
         ${fld("result", "Resultado", ins.result, { type: "select", empty: false, options: [["pendiente", "En curso"], ["aprobado", "Aprobado"], ["con_observaciones", "Aprobado con observaciones"], ["rechazado", "Rechazado"]] })}</div>
@@ -483,7 +499,7 @@
       const f = $("form", mo);
       $("[data-add-item]", f).addEventListener("click", () => $("[data-extra]", f).insertAdjacentHTML("beforeend", `<div class="grid3 extra-item"><input placeholder="Sección" data-x="section" value="Otros"><input placeholder="Ítem" data-x="label"><select data-x="status">${opts.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>`));
       $("[data-add-task]", f).addEventListener("click", () => $("[data-tasks]", f).insertAdjacentHTML("beforeend", `<div class="grid3 task-item"><input placeholder="Tarea (ej: cambiar cubiertas)" data-t="title"><select data-t="priority"><option value="media">Prioridad media</option><option value="alta">Alta</option><option value="baja">Baja</option></select><input type="date" data-t="due_at"><select data-t="assigned_user_id"><option value="">Responsable</option>${L.userOptions().map(([i, n]) => `<option value="${i}">${x(n)}</option>`).join("")}</select></div>`));
-      $("[data-ifiles]", f).addEventListener("change", async e => { if (await L.uploadDocs("inspection", id, Array.from(e.target.files), $("[data-icat]", f).value)) { close(); L.openInspection(id); } });
+      $$("[data-ifiles]", f).forEach(inp => inp.addEventListener("change", async e => { if (await L.uploadDocs("inspection", id, Array.from(e.target.files), $("[data-icat]", f).value)) { close(); L.openInspection(id); } }));
       $("[data-print-insp]", f).addEventListener("click", () => printInspection(ins));
       f.addEventListener("submit", async e => {
         e.preventDefault(); const d = L.formData(f); const err = $(".form-err", f);
@@ -506,6 +522,36 @@
       <p><b>Resultado:</b> ${x(ins.result.replace("_", " "))}<br>${x(ins.notes || "")}</p>
       <p class="muted">Las verificaciones oficiales se registran manualmente con el comprobante indicado; este informe no constituye una verificación oficial.</p>
       <div class="sig"><div>Firma de quien entrega</div><div>Firma de quien recibe</div></div>`);
+  }
+  // Texto listo para copiar en Marketplace, Instagram, portales o WhatsApp (sin integración automática).
+  function adText(v) {
+    const s = L.meta.settings; const link = location.origin + "/autos/" + v.slug;
+    const price = s.site.show_prices && v.list_price ? money(v.list_price, v.currency) : "Consultar precio";
+    const lines = (kind) => [
+      `${v.brand} ${v.model} ${v.version || ""} ${v.year || ""}`.replace(/\s+/g, " ").trim(),
+      kind === "ig" ? "" : null,
+      `💲 ${price}`, v.km !== null ? `📍 ${L.num(v.km)} km` : null, [v.fuel, v.transmission, v.engine].filter(Boolean).length ? `⚙️ ${[v.fuel, v.transmission, v.engine].filter(Boolean).join(" · ")}` : null,
+      v.color ? `🎨 ${v.color}` : null, "",
+      v.features.length ? "Equipamiento: " + v.features.join(", ") + "." : null,
+      v.description || null, "",
+      v.warranty_info ? `Garantía: ${v.warranty_info}` : null,
+      `${s.business.name}${s.business.address ? " · " + s.business.address + (s.business.city ? ", " + s.business.city : "") : ""}`,
+      s.business.whatsapp ? `WhatsApp: ${s.business.whatsapp}` : (s.business.phone ? `Tel: ${s.business.phone}` : null),
+      kind === "ig" ? "Link en la bio · " + link : `Más fotos y datos: ${link}`,
+      kind === "ig" ? `\n#${v.brand.replace(/\s/g, "")} #${v.model.replace(/\s/g, "")} #autosusados #${(s.business.city || "argentina").replace(/\s/g, "").toLowerCase()} #${s.business.name.replace(/\s/g, "").toLowerCase()}` : null
+    ].filter(l => l !== null).join("\n").replace(/\n{3,}/g, "\n\n");
+    const pub = v.photos.filter(p => p.visibility === "public");
+    L.modal({ title: "Texto para publicar", wide: true, body: `
+      <p class="muted small">Copiá el texto y descargá las fotos para publicar en Facebook Marketplace, Instagram, portales o estados de WhatsApp. No se publica automáticamente: no hay integración con esas plataformas.</p>
+      <div class="seg" role="group"><button class="on" data-k="mp">Marketplace / portales</button><button data-k="ig">Instagram</button></div>
+      <textarea class="copy ad" rows="14" readonly>${x(lines("mp"))}</textarea>
+      <div class="actions"><button class="btn" data-copy>Copiar texto</button>${!s.business.whatsapp && !s.business.phone ? `<span class="warn-t small">Configurá el WhatsApp o teléfono de la agencia para que aparezca en el texto.</span>` : ""}</div>
+      <h4>Fotos (${pub.length})</h4><div class="photos">${pub.map((p, i) => `<figure class="ph-tile"><img src="${x(p.thumb)}" alt=""><figcaption><a href="${x(p.url)}" download="${x(v.code)}-${i + 1}">Descargar</a></figcaption></figure>`).join("") || "<p class='muted'>Sin fotos públicas.</p>"}</div>`,
+      onOpen: mo => {
+        const ta = $("textarea", mo);
+        $$("[data-k]", mo).forEach(b => b.addEventListener("click", () => { $$("[data-k]", mo).forEach(z => z.classList.toggle("on", z === b)); ta.value = lines(b.dataset.k); }));
+        $("[data-copy]", mo).addEventListener("click", () => { ta.select(); (navigator.clipboard ? navigator.clipboard.writeText(ta.value) : Promise.reject()).then(() => L.toast("Texto copiado"), () => { document.execCommand("copy"); L.toast("Texto copiado"); }); });
+      } });
   }
   function printVehicle(v) {
     L.print("Ficha " + v.code, `<h2>${x(v.brand)} ${x(v.model)} ${x(v.version || "")} ${v.year || ""}</h2>

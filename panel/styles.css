@@ -167,3 +167,8 @@ blockquote{margin:8px 0;padding:8px 12px;background:var(--bg);border-left:3px so
   .gsearch input{font-size:16px}.fld input,.fld select,.fld textarea{font-size:16px}
 }
 @media print{#side,#topbar,.actions,.tabs{display:none}#content{margin:0}}
+
+.copy.ad{font-family:inherit;white-space:pre-wrap;min-height:260px}
+.cam{display:none}
+@media (pointer:coarse){.cam{display:inline-flex}}
+.wrap-row{flex-wrap:wrap;justify-content:space-between;gap:10px}
