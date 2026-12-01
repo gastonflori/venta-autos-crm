@@ -167,11 +167,12 @@ ${latest.length ? `<div class="grid">${latest.map(v => card(v, s)).join("")}</di
     const models = [...new Set(all.filter(v => !q.marca || v.brand === q.marca).map(v => v.model))].sort();
     const sel = (name, label, list, cur) => `<label>${label}<select name="${name}"><option value="">Todos</option>${list.map(x => `<option ${String(cur) === String(x) ? "selected" : ""}>${e(x)}</option>`).join("")}</select></label>`;
     const inp = (name, label, ph) => `<label>${label}<input name="${name}" inputmode="numeric" value="${e(q[name] || "")}" placeholder="${ph}"></label>`;
-    const active = Object.entries(q).filter(([k, v]) => v && !["orden", "pagina"].includes(k)).length;
+    const FILTER_KEYS = ["q", "marca", "modelo", "combustible", "transmision", "carroceria", "moneda", "anio_min", "anio_max", "km_max", "precio_min", "precio_max"];
+    const active = FILTER_KEYS.filter(k => q[k]).length;
     const PER = 24; const total = rows.length; const pages = Math.max(1, Math.ceil(total / PER));
     const page = Math.min(pages, Math.max(1, parseInt(q.pagina, 10) || 1));
     const pageRows = rows.slice((page - 1) * PER, page * PER);
-    const pageHref = n => { const p = new URLSearchParams(q); if (n > 1) p.set("pagina", n); else p.delete("pagina"); const t = p.toString(); return "/autos" + (t ? "?" + t : ""); };
+    const pageHref = n => { const p = new URLSearchParams(Object.fromEntries(Object.entries(q).filter(([k]) => FILTER_KEYS.includes(k) || k === "orden"))); if (n > 1) p.set("pagina", n); else p.delete("pagina"); const t = p.toString(); return "/autos" + (t ? "?" + t : ""); };
     const pager = pages > 1 ? `<nav class="pager" aria-label="Páginas">${page > 1 ? `<a href="${e(pageHref(page - 1))}" rel="prev">← Anterior</a>` : ""}<span>Página ${page} de ${pages}</span>${page < pages ? `<a href="${e(pageHref(page + 1))}" rel="next">Siguiente →</a>` : ""}</nav>` : "";
     const body = `
 <section class="wrap block">

@@ -2,7 +2,7 @@
 
 Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar desde la "Próxima tarea".
 
-## Estado actual
+## Estado actual (último deploy: ciclo 9, verificar con list-deployments)
 
 - **Producción:** https://venta-autos-crm-production.up.railway.app (sitio), `/panel` (panel interno) y `/mi-cuenta` (portal de clientes).
 - **Railway:** proyecto `ef1e4472-…`, servicio `venta-autos-crm` (`d919265e-…`), entorno production (`1c7a8a3e-…`) y volumen `/data` de 500 MB.
@@ -87,6 +87,10 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - Se creó `buildMatchIndex`: un índice que se arma una vez por pedido y se reutiliza en el tablero y en la ficha.
 - **Resultado:** tablero 78 ms; stock, clientes, catálogo y reportes por debajo de 110 ms.
 - **Probado:** 23 pruebas E2E y benchmark.
+
+### Ciclo 9 (01/12/2026): catálogo
+- **Bug encontrado en producción:** parámetros desconocidos en la URL (`utm_source`, `fbclid` de campañas de Meta) contaban como filtros. El catálogo mostraba "Filtros (1)" y marcaba la página como noindex. Ahora solo cuentan los filtros reales y la paginación conserva solo parámetros válidos.
+- **Probado:** 24 pruebas E2E (nueva: parámetros de campaña). En producción, los 4 deploys del ciclo arrancaron sin errores en los logs.
 
 ## Tareas priorizadas
 

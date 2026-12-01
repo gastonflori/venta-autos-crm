@@ -388,3 +388,11 @@ test("Ciclo 6: reporte de consultas por vendedor y tiempos", async () => {
   const st = await ok("admin", "GET", "/api/settings");
   assert.ok(st.messages.reserva.includes("{vehiculo}"));
 });
+
+test("Catálogo: parámetros desconocidos no cuentan como filtros", async () => {
+  const html = await (await req("anon", "GET", "/autos?utm_source=instagram&fbclid=abc", null, true)).text();
+  assert.ok(!html.includes("Filtros (") && !html.includes("Limpiar filtros"));
+  assert.ok(!html.includes('content="noindex"'), "una visita desde una campaña no queda como no indexable");
+  const f = await (await req("anon", "GET", "/autos?marca=Ford&utm_source=x", null, true)).text();
+  assert.ok(f.includes("Filtros (1)"));
+});
