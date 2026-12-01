@@ -350,6 +350,8 @@ module.exports = function register(app) {
     out.price_history = ctx.db.prepare("SELECT p.*, u.name AS user_name FROM price_history p LEFT JOIN users u ON u.id = p.user_id WHERE p.vehicle_id = ? AND (field = 'list_price' OR ?) ORDER BY at DESC").all(v.id, ctx.can("vehicles.minprice") ? 1 : 0);
     out.history = ctx.db.prepare("SELECT at, user_name, action, summary FROM audit_log WHERE entity = 'vehicle' AND entity_id = ? ORDER BY id DESC LIMIT 200").all(v.id);
     out.market_refs = ctx.db.prepare("SELECT * FROM market_refs WHERE vehicle_id = ? AND deleted_at IS NULL ORDER BY at DESC").all(v.id);
+    out.test_drives = ctx.can("leads.read") ? ctx.db.prepare(`SELECT t.*, c.name AS customer_name, u.name AS companion_name, v.code AS vehicle_code, v.brand || ' ' || v.model || COALESCE(' ' || v.year, '') AS vehicle_title, v.plate
+      FROM test_drives t JOIN customers c ON c.id = t.customer_id JOIN vehicles v ON v.id = t.vehicle_id LEFT JOIN users u ON u.id = t.companion_user_id WHERE t.vehicle_id = ? ORDER BY t.id DESC LIMIT 50`).all(v.id) : [];
     if (ctx.can("expenses.read")) out.expenses = F.expenseRows(ctx.db, "e.vehicle_id = ?", [v.id]).map(e => ({ ...e, status: F.expenseStatus(e), provider_name: e.provider_id ? ctx.db.prepare("SELECT name FROM providers WHERE id=?").get(e.provider_id)?.name : null }));
     out.allowed_transitions = C.MANUAL_TRANSITIONS[v.status] || [];
     if (v.trade_in_sale_id) out.trade_in_sale = ctx.db.prepare("SELECT id, number FROM sales WHERE id = ?").get(v.trade_in_sale_id);
@@ -546,7 +548,7 @@ module.exports = function register(app) {
     return tx(ctx.db, () => {
       const now = U.nowIso();
       const id = Number(ctx.db.prepare(`INSERT INTO inspections (vehicle_id, kind, performed_at, performed_by, km_observed, result, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'pendiente', ?, ?)`)
-        .run(v.id, kind, U.datetime(ctx.body.performed_at) || now.slice(0, 16), ctx.user.id, v.km, now, now).lastInsertRowid);
+        .run(v.id, kind, U.datetime(ctx.body.performed_at) || U.nowLocal(), ctx.user.id, v.km, now, now).lastInsertRowid);
       const ins = ctx.db.prepare("INSERT INTO inspection_items (inspection_id, section, label, source, position) VALUES (?, ?, ?, ?, ?)");
       (s.checklist || C.DEFAULT_CHECKLIST).forEach((it, i) => ins.run(id, it[0], it[1], ["manual", "interna", "oficial"].includes(it[2]) ? it[2] : "interna", i));
       if (kind === "ingreso" && ["ingresado"].includes(v.status)) setVehicleStatus(ctx, v, "revision", "inspección iniciada");

@@ -352,7 +352,7 @@ module.exports = function register(app) {
     if (sale.status !== "confirmada") throw U.bad("Solo se puede entregar una venta confirmada");
     const sum = F.saleSummary(ctx.db, sale);
     if (sum.balance > 0.009 && !sum.plan && !ctx.body.force) throw Object.assign(U.bad(`La venta tiene saldo pendiente de ${U.fmtMoney(sum.balance, sale.currency)} y no tiene plan de cuotas`), { details: { can_force: true } });
-    const when = U.datetime(ctx.body.delivered_at) || U.nowIso().slice(0, 16);
+    const when = U.datetime(ctx.body.delivered_at) || U.nowLocal();
     ctx.db.prepare("UPDATE sales SET status = 'entregada', delivered_at = ?, updated_at = ? WHERE id = ?").run(when, U.nowIso(), sale.id);
     ctx.db.prepare("UPDATE vehicles SET status = 'entregado', delivered_at = ?, updated_at = ? WHERE id = ?").run(when, U.nowIso(), sale.vehicle_id);
     // Seguimiento posventa automático (días configurables en Parámetros)
@@ -389,6 +389,75 @@ module.exports = function register(app) {
     if (sale.trade_in_vehicle_id) warnings.push("Revisá la unidad recibida en parte de pago: sigue en stock.");
     return { ok: true, warnings };
   }));
+
+  // ---------- Pruebas de manejo (registro de quién manejó cada unidad y cuándo) ----------
+  const TD_SQL = `SELECT t.*, v.code AS vehicle_code, v.brand || ' ' || v.model || COALESCE(' ' || v.year, '') AS vehicle_title, v.plate, c.name AS customer_name, c.phone AS customer_phone, u.name AS companion_name
+    FROM test_drives t JOIN vehicles v ON v.id = t.vehicle_id JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.companion_user_id`;
+  r("GET", "/api/test-drives", { perm: "leads.read" }, ctx => {
+    const w = ["1=1"]; const p = [];
+    if (ctx.query.status) w.push("t.status = ?"), p.push(ctx.query.status);
+    if (ctx.query.vehicle_id) w.push("t.vehicle_id = ?"), p.push(Number(ctx.query.vehicle_id));
+    if (ctx.query.customer_id) w.push("t.customer_id = ?"), p.push(Number(ctx.query.customer_id));
+    return { rows: ctx.db.prepare(`${TD_SQL} WHERE ${w.join(" AND ")} ORDER BY t.status = 'en_curso' DESC, t.out_at DESC LIMIT 200`).all(...p) };
+  });
+  r("POST", "/api/test-drives", { perm: "leads.write" }, ctx => tx(ctx.db, () => {
+    const b = ctx.body;
+    const v = getOr404(ctx.db, "vehicles", b.vehicle_id, "Vehículo no encontrado");
+    if (v.deleted_at || ["vendido", "entregado", "retirado"].includes(v.status)) throw U.bad(`La unidad está "${C.VEHICLE_STATUSES[v.status]}": no se puede hacer una prueba de manejo`);
+    const busy = ctx.db.prepare("SELECT id FROM test_drives WHERE vehicle_id = ? AND status = 'en_curso'").get(v.id);
+    if (busy) throw U.conflict("Esta unidad ya está en una prueba de manejo. Registrá el regreso antes de iniciar otra.");
+    let customerId = U.idOrNull(b.customer_id);
+    if (!customerId && b.customer) customerId = H.upsertCustomer(ctx, b.customer, { allowDuplicate: !!b.force });
+    if (!customerId) throw U.bad("Indicá el cliente");
+    const cust = getOr404(ctx.db, "customers", customerId, "Cliente no encontrado");
+    const expiry = U.date(b.license_expiry, { required: true, label: "Vencimiento de la licencia" });
+    if (expiry < U.todayAR()) throw U.bad("La licencia de conducir está vencida: no se puede iniciar la prueba");
+    const row = {
+      vehicle_id: v.id, customer_id: customerId, lead_id: U.idOrNull(b.lead_id),
+      driver_name: U.str(b.driver_name || cust.name, { max: 120, required: true, label: "Conductor" }),
+      driver_doc: U.str(b.driver_doc || cust.doc_number, { max: 20, required: true, label: "DNI del conductor" }),
+      license_number: U.str(b.license_number, { max: 30, required: true, label: "N° de licencia" }), license_expiry: expiry,
+      companion_user_id: U.idOrNull(b.companion_user_id) || ctx.user.id,
+      out_at: U.datetime(b.out_at) || U.nowLocal(), km_out: U.num(b.km_out ?? v.km, { min: 0, int: true, label: "Km de salida" }),
+      notes: U.str(b.notes, { max: 1000 }), created_by: ctx.user.id, created_at: U.nowIso()
+    };
+    const cols = Object.keys(row);
+    const id = Number(ctx.db.prepare(`INSERT INTO test_drives (${cols.join(",")}) VALUES (${cols.map(c => "@" + c).join(",")})`).run(row).lastInsertRowid);
+    ctx.db.prepare("INSERT INTO activities (customer_id, lead_id, vehicle_id, type, note, at, user_id) VALUES (?, ?, ?, 'prueba_manejo', ?, ?, ?)")
+      .run(customerId, row.lead_id, v.id, `Salida a prueba de manejo con ${H.vehicleTitle(v)} (${v.code}). Conductor: ${row.driver_name}, licencia ${row.license_number}.`, U.nowIso(), ctx.user.id);
+    ctx.db.prepare(`UPDATE leads SET status = 'visita', updated_at = ?, first_response_at = COALESCE(first_response_at, ?) WHERE customer_id = ? AND (vehicle_id = ? OR id = ?) AND status IN ('nueva','contactado','interesado')`)
+      .run(U.nowIso(), U.nowIso(), customerId, v.id, row.lead_id || 0);
+    audit(ctx, "vehicle", v.id, "test_drive", `Prueba de manejo #${id}: salida con ${row.driver_name} (licencia ${row.license_number}) — km ${row.km_out ?? "—"}`);
+    // Si había una tarea de prueba de manejo pendiente para este cliente y unidad, se marca hecha
+    ctx.db.prepare("UPDATE tasks SET status = 'hecha', done_at = ?, updated_at = ? WHERE type = 'prueba_manejo' AND status IN ('pendiente','en_curso') AND vehicle_id = ? AND customer_id = ?").run(U.nowIso(), U.nowIso(), v.id, customerId);
+    return { id };
+  }));
+  r("POST", "/api/test-drives/:id/finish", { perm: "leads.write" }, ctx => tx(ctx.db, () => {
+    const t = getOr404(ctx.db, "test_drives", ctx.params.id, "Prueba no encontrada");
+    if (t.status !== "en_curso") throw U.bad("La prueba ya fue cerrada");
+    const kmBack = U.num(ctx.body.km_back, { min: 0, int: true, required: true, label: "Km de regreso" });
+    if (t.km_out !== null && kmBack < t.km_out) throw U.bad(`El km de regreso (${kmBack}) no puede ser menor al de salida (${t.km_out})`);
+    if (t.km_out !== null && kmBack - t.km_out > 300) throw U.bad("Más de 300 km de diferencia: revisá el kilometraje cargado");
+    const damage = U.bool(ctx.body.damage);
+    const notes = U.str(ctx.body.return_notes, { max: 1000, label: "Observaciones del regreso" });
+    if (damage && !notes) throw U.bad("Describí el daño o la novedad en las observaciones");
+    const back = U.datetime(ctx.body.back_at) || U.nowLocal();
+    ctx.db.prepare("UPDATE test_drives SET status = 'finalizada', back_at = ?, km_back = ?, damage = ?, return_notes = ? WHERE id = ?").run(back, kmBack, damage, notes, t.id);
+    const v = ctx.db.prepare("SELECT * FROM vehicles WHERE id = ?").get(t.vehicle_id);
+    if (v.km === null || kmBack > v.km) ctx.db.prepare("UPDATE vehicles SET km = ?, updated_at = ? WHERE id = ?").run(kmBack, U.nowIso(), v.id);
+    audit(ctx, "vehicle", v.id, "test_drive", `Prueba de manejo #${t.id}: regreso — km ${kmBack} (${t.km_out !== null ? kmBack - t.km_out + " km recorridos" : ""})${damage ? " — CON NOVEDADES: " + notes : ""}`);
+    if (damage) ctx.db.prepare("INSERT INTO tasks (title, type, priority, vehicle_id, customer_id, notes, created_by, created_at, updated_at) VALUES (?, 'preparacion', 'alta', ?, ?, ?, ?, ?, ?)")
+      .run(`Revisar novedad tras prueba de manejo — ${v.code}`, v.id, t.customer_id, notes, ctx.user.id, U.nowIso(), U.nowIso());
+    return { ok: true };
+  }));
+  r("POST", "/api/test-drives/:id/cancel", { perm: "leads.write" }, ctx => {
+    const t = getOr404(ctx.db, "test_drives", ctx.params.id, "Prueba no encontrada");
+    if (t.status !== "en_curso") throw U.bad("La prueba ya fue cerrada");
+    const reason = U.str(ctx.body.reason, { max: 300, required: true, label: "Motivo" });
+    ctx.db.prepare("UPDATE test_drives SET status = 'cancelada', return_notes = ? WHERE id = ?").run(reason, t.id);
+    audit(ctx, "vehicle", t.vehicle_id, "test_drive", `Prueba de manejo #${t.id} cancelada: ${reason}`);
+    return { ok: true };
+  });
 
   // ---------- Cuotas y cuentas por cobrar ----------
   function receivables(ctx) {
@@ -629,6 +698,12 @@ module.exports = function register(app) {
       out.units_with_matches = withMatches;
       if (withMatches) alerts.push({ level: "baja", text: `${withMatches} unidad(es) disponibles con clientes que podrían estar interesados`, link: `#/vehiculo/${firstId}/consultas` });
     } catch (e) { void e; }
+    const outNow = db.prepare("SELECT id, out_at FROM test_drives WHERE status = 'en_curso'").all();
+    out.test_drives_out = outNow.length;
+    if (outNow.length) {
+      const late = outNow.filter(t => Date.now() - Date.parse(t.out_at + ":00-03:00") > 2 * 3600000).length;
+      alerts.unshift({ level: late ? "alta" : "media", text: `${outNow.length} unidad(es) en prueba de manejo ahora${late ? ` (${late} hace más de 2 horas)` : ""}`, link: "#/agenda?tab=pruebas" });
+    }
     out.alerts = alerts;
     out.recent = db.prepare(`SELECT at, user_name, entity, entity_id, action, summary FROM audit_log WHERE action NOT IN ('login') ${ctx.can("audit.read") ? "" : "AND entity IN ('vehicle','lead','customer')"} ORDER BY id DESC LIMIT 15`).all();
     out.agenda = db.prepare("SELECT t.id, t.title, t.type, t.due_at, t.priority, v.code AS vehicle_code, c.name AS customer_name FROM tasks t LEFT JOIN vehicles v ON v.id = t.vehicle_id LEFT JOIN customers c ON c.id = t.customer_id WHERE t.status IN ('pendiente','en_curso') AND t.due_at IS NOT NULL AND t.due_at <= ? ORDER BY t.due_at LIMIT 8").all(U.todayAR(1) + "T23:59");

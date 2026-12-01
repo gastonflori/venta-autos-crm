@@ -272,6 +272,22 @@ const migrations = [
       ALTER TABLE vehicles ADD COLUMN vtv_until TEXT;
       ALTER TABLE vehicles ADD COLUMN docs_pending TEXT;
     `
+  },
+  {
+    id: 5,
+    name: "pruebas_de_manejo",
+    sql: `
+      CREATE TABLE test_drives (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        vehicle_id INTEGER NOT NULL REFERENCES vehicles(id), customer_id INTEGER NOT NULL REFERENCES customers(id), lead_id INTEGER REFERENCES leads(id),
+        driver_name TEXT NOT NULL, driver_doc TEXT NOT NULL, license_number TEXT NOT NULL, license_expiry TEXT NOT NULL,
+        companion_user_id INTEGER REFERENCES users(id),
+        out_at TEXT NOT NULL, km_out INTEGER, back_at TEXT, km_back INTEGER,
+        notes TEXT, return_notes TEXT, damage INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'en_curso' CHECK (status IN ('en_curso','finalizada','cancelada')),
+        created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL);
+      CREATE UNIQUE INDEX ux_test_drive_active ON test_drives(vehicle_id) WHERE status = 'en_curso';
+    `
   }
 ];
 

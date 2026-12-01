@@ -132,6 +132,7 @@ const DEFAULT_SETTINGS = {
     show_prices: true,
     whatsapp_message: "Hola, quiero consultar por el {vehiculo} ({link})",
     show_reserved: true,
+    show_vtv: true,
     footer_note: "Las imágenes y datos son orientativos. Precios sujetos a confirmación."
   },
   commercial: {

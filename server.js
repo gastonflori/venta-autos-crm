@@ -207,6 +207,7 @@ async function handleApi(app, req, res, pathname, url) {
     if (/UNIQUE constraint failed: vehicles\.plate|ux_vehicles_plate/.test(e.message)) return send(409, { error: "Ya existe un vehículo activo con ese dominio" });
     if (/ux_vehicles_vin/.test(e.message)) return send(409, { error: "Ya existe un vehículo activo con ese VIN / chasis" });
     if (/ux_sale_active_vehicle/.test(e.message)) return send(409, { error: "Este vehículo ya tiene una venta activa" });
+    if (/ux_test_drive_active/.test(e.message)) return send(409, { error: "Esta unidad ya está en una prueba de manejo" });
     if (/ux_reservation_active/.test(e.message)) return send(409, { error: "Este vehículo ya tiene una reserva activa" });
     console.error("[api error]", method, pathname, e);
     return send(500, { error: "Error interno del servidor. El problema quedó registrado." });

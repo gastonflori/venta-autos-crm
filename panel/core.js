@@ -14,8 +14,10 @@ window.L = (function () {
   L.money = (n, cur = "ARS", dec = false) => n === null || n === undefined || n === "" ? "—" : (cur === "USD" ? "US$ " : "$ ") + (dec ? nf2 : nf0).format(Number(n));
   L.moneyMap = (obj, empty = "—") => { const e = Object.entries(obj || {}).filter(([, v]) => v); return e.length ? e.map(([c, v]) => L.money(v, c)).join(" · ") : empty; };
   L.num = n => n === null || n === undefined ? "—" : nf0.format(n);
-  L.date = d => d ? String(d).slice(0, 10).split("-").reverse().join("/") : "—";
-  L.dt = d => d ? L.date(d) + (String(d).length > 10 ? " " + String(d).slice(11, 16) : "") : "—";
+  L.date = d => d ? String(/Z$/.test(String(d)) ? new Date(Date.parse(d) - 3 * 3600e3).toISOString() : d).slice(0, 10).split("-").reverse().join("/") : "—";
+  // Las marcas de tiempo del sistema están en UTC (terminan en Z); las cargadas a mano ya son hora local.
+  L.local = d => { if (!d) return d; const t = String(d); return /Z$|[+-]\d\d:\d\d$/.test(t) ? new Date(Date.parse(t) - 3 * 3600e3).toISOString().slice(0, 16) : t; };
+  L.dt = d => { if (!d) return "—"; const t = L.local(d); return L.date(t) + (String(t).length > 10 ? " " + String(t).slice(11, 16) : ""); };
   L.ago = iso => {
     if (!iso) return "";
     const s = (Date.now() - Date.parse(iso)) / 1000;

@@ -5,7 +5,7 @@ const U = require("./util");
 const C = require("./config");
 const { escapeHtml: e, fmtMoney, fmtKm } = U;
 
-const PUBLIC_FIELDS = ["id", "code", "slug", "brand", "model", "version", "year", "km", "fuel", "transmission", "engine", "color", "doors", "traction", "body_type", "vehicle_type", "condition", "currency", "list_price", "description", "features", "featured", "status", "published_at", "created_at"];
+const PUBLIC_FIELDS = ["id", "code", "slug", "vtv_until", "brand", "model", "version", "year", "km", "fuel", "transmission", "engine", "color", "doors", "traction", "body_type", "vehicle_type", "condition", "currency", "list_price", "description", "features", "featured", "status", "published_at", "created_at"];
 
 module.exports = function site(app) {
   const db = app.db;
@@ -215,7 +215,8 @@ ${latest.length ? `<div class="grid">${latest.map(v => card(v, s)).join("")}</di
     const waText = (s.site.whatsapp_message || "Hola, quiero consultar por el {vehiculo} ({link})").replace("{vehiculo}", `${v.title} ${v.year || ""}`.trim()).replace("{link}", link);
     const wa = waLink(s, waText);
     const spec = [["Año", v.year], ["Kilómetros", v.km !== null ? fmtKm(v.km) : null], ["Combustible", v.fuel], ["Transmisión", v.transmission], ["Motor", v.engine], ["Color", v.color],
-      ["Puertas", v.doors], ["Tracción", v.traction], ["Carrocería", v.body_type], ["Condición", v.condition === "0km" ? "0 km" : "Usado"]].filter(x => x[1]);
+      ["Puertas", v.doors], ["Tracción", v.traction], ["Carrocería", v.body_type], ["Condición", v.condition === "0km" ? "0 km" : "Usado"],
+      ["VTV vigente hasta", s.site.show_vtv && v.vtv_until && v.vtv_until >= U.todayAR() ? v.vtv_until.split("-").reverse().join("/") : null]].filter(x => x[1]);
     const body = sold ? `
 <section class="wrap block sold">
   <h1>${e(v.title)} ${e(v.year || "")}</h1>

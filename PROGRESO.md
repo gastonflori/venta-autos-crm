@@ -2,7 +2,7 @@
 
 Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar desde la "Próxima tarea".
 
-## Estado actual (último deploy: ciclo 9, verificar con list-deployments)
+## Estado actual (último deploy: ciclo 10, verificar con list-deployments)
 
 - **Producción:** https://venta-autos-crm-production.up.railway.app (sitio), `/panel` (panel interno) y `/mi-cuenta` (portal de clientes).
 - **Railway:** proyecto `ef1e4472-…`, servicio `venta-autos-crm` (`d919265e-…`), entorno production (`1c7a8a3e-…`) y volumen `/data` de 500 MB.
@@ -92,13 +92,29 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - **Bug encontrado en producción:** parámetros desconocidos en la URL (`utm_source`, `fbclid` de campañas de Meta) contaban como filtros. El catálogo mostraba "Filtros (1)" y marcaba la página como noindex. Ahora solo cuentan los filtros reales y la paginación conserva solo parámetros válidos.
 - **Probado:** 24 pruebas E2E (nueva: parámetros de campaña). En producción, los 4 deploys del ciclo arrancaron sin errores en los logs.
 
+### Ciclo 10 (01/12/2026): confianza y control en el salón
+- **Investigación:** sistemas como MotorDesk registran quién manejó cada unidad y cuándo, y otros ofrecen fichas imprimibles para el parabrisas ("window stickers").
+- **Registro de pruebas de manejo:** migración 5, tabla `test_drives`, índice único de una prueba en curso por unidad.
+  - Conductor, DNI, licencia y vencimiento; rechaza licencias vencidas.
+  - Km de salida y regreso: valida que el regreso no sea menor y que no haya más de 300 km de diferencia; actualiza el km de la unidad.
+  - Novedades al regreso: exigen descripción y crean una tarea de revisión.
+  - La oportunidad pasa a "visita", la actividad queda en el cliente y se cierra la tarea de prueba pendiente.
+  - Alerta en el tablero (alta si la unidad está afuera hace más de 2 h), pestaña Agenda → Pruebas de manejo, botón en la ficha y constancia imprimible para firmar.
+- **Ficha de parabrisas imprimible (A4):** precio grande, datos clave, VTV, garantía y dirección web de la unidad.
+- **VTV en la ficha pública:** solo si está vigente; se puede desactivar en Sitio público.
+- **Bugs corregidos (horario):**
+  - Las horas por defecto (entrega, salida de prueba, inspección) se guardaban en UTC; ahora se usa la hora local de Argentina (`U.nowLocal()`).
+  - El panel mostraba las marcas de tiempo del sistema (UTC) 3 horas adelantadas; ahora `L.dt` y `L.date` las convierten.
+- **Bloqueo:** no se pudo incorporar una librería de QR descargada; el sistema de permisos bloqueó el agregado de código de terceros. La ficha muestra la dirección web en texto.
+- **Probado:** 25 pruebas E2E (nueva: VTV pública sin datos internos y ciclo completo de prueba de manejo con validaciones), prueba en celular de salida y regreso y en escritorio de la ficha de parabrisas, y regresión de las 37 pantallas sin errores.
+
 ## Tareas priorizadas
 
-1. Ficha pública: mostrar "VTV vigente" como dato de confianza (opcional, configurable en Sitio).
-3. Tabla de stock en celular: acciones rápidas (cambiar estado, compartir enlace) sin entrar a la ficha.
-4. Integraciones que requieren credenciales (bloqueadas): WhatsApp Business API, SMTP, Mercado Libre, ARCA, y respaldo de volumen de Railway (plan Pro).
-7. Integraciones que requieren credenciales (documentadas en el README): WhatsApp API, SMTP, Mercado Libre, ARCA.
+1. Código QR en la ficha de parabrisas: requiere aprobar el uso de una librería QR (por ejemplo `qrcode-generator`, MIT) o escribir un generador propio.
+2. Tabla de stock en celular: acciones rápidas (cambiar estado, compartir enlace) sin entrar a la ficha.
+3. Paginar `/api/vehicles` en el panel si el stock supera las 2.000 unidades.
+4. Integraciones que requieren credenciales (bloqueadas): WhatsApp Business API, SMTP, Mercado Libre, ARCA y respaldo del volumen de Railway (plan Pro).
 
 ## Próxima tarea exacta
 
-Ciclo 9, tarea 1: ficha pública con "VTV vigente hasta" como dato de confianza (configurable en Sitio público, activado por defecto), con prueba E2E de que no se muestran otros datos internos.
+Ciclo 11, tarea 2: acciones rápidas en la tabla de stock desde el celular (menú por fila con cambiar estado, copiar enlace público, WhatsApp con el texto de la unidad), con prueba en un viewport de 390 px.

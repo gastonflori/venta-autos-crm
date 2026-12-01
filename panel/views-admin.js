@@ -5,18 +5,37 @@
 
   // ---------- Agenda ----------
   L.views.agenda = async r => {
+    const atabs = `<nav class="tabs"><a href="#/agenda" class="${r.q.tab !== "pruebas" ? "on" : ""}">Tareas y citas</a>${L.can("leads.read") ? `<a href="#/agenda?tab=pruebas" class="${r.q.tab === "pruebas" ? "on" : ""}">Pruebas de manejo</a>` : ""}</nav>`;
+    if (r.q.tab === "pruebas") {
+      const d = await L.get("/api/test-drives"); L._tds = d.rows;
+      const now = d.rows.filter(t => t.status === "en_curso");
+      return `<div class="page wide"><div class="page-head"><h1>Agenda y tareas</h1>${L.can("leads.write") ? `<button class="btn" data-td-new>+ Salida a prueba de manejo</button>` : ""}</div>${atabs}
+        ${now.length ? `<h2 class="sec">En curso ahora <small>${now.length}</small></h2>` : ""}
+        ${L.table(d.rows, [{ l: "Salida", f: t => `<span class="${t.status === "en_curso" && Date.now() - Date.parse(t.out_at + ":00-03:00") > 2 * 3600e3 ? "neg" : ""}">${L.dt(t.out_at)}</span>` }, { l: "Unidad", f: t => `<a href="#/vehiculo/${t.vehicle_id}">${x(t.vehicle_code)}</a> ${x(t.vehicle_title)}` },
+          { l: "Conductor", f: t => `${x(t.driver_name)} · DNI ${x(t.driver_doc)}<br><small class="muted">Licencia ${x(t.license_number)} (vence ${L.date(t.license_expiry)})</small>` }, { l: "Cliente", f: t => `<a href="#/cliente/${t.customer_id}">${x(t.customer_name)}</a>` },
+          { l: "Km", cls: "r", f: t => t.km_back !== null ? `${L.num(t.km_out)} → ${L.num(t.km_back)}` : (t.km_out !== null ? L.num(t.km_out) : "—") }, { l: "Acompañó", f: t => x(t.companion_name || "") },
+          { l: "Estado", f: t => L.badge(t.status === "en_curso" ? "En curso" : t.status === "finalizada" ? (t.damage ? "Con novedades" : "Finalizada") : "Cancelada", t.status === "en_curso" ? "amber" : t.damage ? "red" : t.status === "finalizada" ? "green" : "gray") },
+          { l: "", f: t => `${t.status === "en_curso" && L.can("leads.write") ? `<button class="btn small" data-td-back="${t.id}">Regreso</button> <button class="link danger small" data-td-cancel="${t.id}">Cancelar</button> ` : ""}<button class="link small" data-td-print="${t.id}">Constancia</button>` }], { empty: "Sin pruebas de manejo registradas." })}</div>`;
+    }
     const st = r.q.status || "abiertas";
     const d = await L.get("/api/tasks" + L.qs({ status: st, mine: r.q.mine, type: r.q.type }));
     const today = L.today();
     const groups = st === "abiertas" ? [["Vencidas", d.rows.filter(t => t.due_at && t.due_at.slice(0, 10) < today)], ["Hoy", d.rows.filter(t => t.due_at && t.due_at.slice(0, 10) === today)],
       ["Próximas", d.rows.filter(t => t.due_at && t.due_at.slice(0, 10) > today)], ["Sin fecha", d.rows.filter(t => !t.due_at)]] : [["", d.rows]];
-    return `<div class="page wide"><div class="page-head"><h1>Agenda y tareas</h1><button class="btn" data-new>+ Tarea o cita</button></div>
+    return `<div class="page wide"><div class="page-head"><h1>Agenda y tareas</h1><button class="btn" data-new>+ Tarea o cita</button></div>${atabs}
       <div class="chips">${[["abiertas", "Pendientes"], ["hecha", "Hechas"], ["todas", "Todas"]].map(([k, l]) => `<button class="chip ${st === k ? "on" : ""}" data-st="${k}">${l}</button>`).join("")}
         <button class="chip ${r.q.mine ? "on" : ""}" data-mine>Solo mías</button>
         <select id="ty" aria-label="Tipo"><option value="">Todos los tipos</option>${[["prueba_manejo", "Pruebas de manejo"], ["visita", "Visitas"], ["preparacion", "Preparación"], ["entrega", "Entregas"], ["llamada", "Llamadas"], ["documentacion", "Documentación"], ["posventa", "Posventa"]].map(([k, l]) => `<option value="${k}" ${r.q.type === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       ${groups.filter(g => g[1].length || st !== "abiertas").map(([t, rows]) => `${t ? `<h2 class="sec">${t} <small>${rows.length}</small></h2>` : ""}<div class="card">${L.tasksTable(rows)}</div>`).join("") || `<div class="empty">No hay tareas pendientes. 🎉</div>`}</div>`;
   };
   L.views.agenda.after = (m, r) => {
+    if (r.q.tab === "pruebas") {
+      $("[data-td-new]", m)?.addEventListener("click", () => L.actions.startTestDrive());
+      $$("[data-td-back]", m).forEach(b => b.addEventListener("click", () => L.actions.finishTestDrive(L._tds.find(t => t.id === Number(b.dataset.tdBack)))));
+      $$("[data-td-print]", m).forEach(b => b.addEventListener("click", () => L.printTestDrive(L._tds.find(t => t.id === Number(b.dataset.tdPrint)))));
+      $$("[data-td-cancel]", m).forEach(b => b.addEventListener("click", async () => { const reason = await L.confirm("¿Cancelar esta prueba de manejo?", { danger: true, input: "Motivo" }); if (reason) L.post(`/api/test-drives/${b.dataset.tdCancel}/cancel`, { reason }).then(() => { L.toast("Prueba cancelada"); L.render(); }, L.fail); }));
+      return;
+    }
     $("[data-new]", m).addEventListener("click", () => L.actions.newTask());
     $$("[data-st]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: b.dataset.st })));
     $("[data-mine]", m).addEventListener("click", () => L.setQuery({ mine: r.q.mine ? "" : "1" }));
@@ -121,7 +140,7 @@
       ${fld("maps_url", "Enlace de Google Maps", b.maps_url, { type: "url" })}${fld("site_url", "Dominio del sitio (opcional)", b.site_url, { type: "url", hint: "Ej: https://www.lakemotors.com.ar — para enlaces y SEO" })}</div>
       ${fld("about", "Texto institucional (Nosotros)", b.about, { type: "textarea", full: true, rows: 4 })}<div class="form-actions"><button class="btn">Guardar</button></div></form>`;
     if (tab === "sitio") { const st = s.site; body = `<form class="form card" data-key="site"><div class="grid2">${fld("hero_title", "Título principal", st.hero_title)}${fld("hero_subtitle", "Subtítulo", st.hero_subtitle)}</div>
-      ${fld("show_prices", "Mostrar precios en el sitio", st.show_prices, { type: "checkbox" })}${fld("show_reserved", "Mostrar unidades reservadas (con la etiqueta Reservado)", st.show_reserved, { type: "checkbox" })}
+      ${fld("show_prices", "Mostrar precios en el sitio", st.show_prices, { type: "checkbox" })}${fld("show_reserved", "Mostrar unidades reservadas (con la etiqueta Reservado)", st.show_reserved, { type: "checkbox" })}${fld("show_vtv", "Mostrar \"VTV vigente hasta\" en la ficha (solo si está vigente)", st.show_vtv, { type: "checkbox" })}
       ${fld("whatsapp_message", "Mensaje predeterminado de WhatsApp en la ficha", st.whatsapp_message, { full: true, hint: "{vehiculo} y {link} se reemplazan automáticamente" })}
       ${fld("footer_note", "Nota legal al pie", st.footer_note, { full: true })}<div class="form-actions"><button class="btn">Guardar</button> <a class="btn ghost" href="/" target="_blank" rel="noopener">Ver sitio ↗</a></div>
       <p class="muted small">Reglas de publicación: aparecen las unidades en estado "Publicado" (y "Reservado" si está activado). Al vender, la ficha muestra "Vendido" y deja de listarse. Nunca se publican costos, márgenes, precio mínimo, notas internas ni datos de clientes.</p></form>`; }

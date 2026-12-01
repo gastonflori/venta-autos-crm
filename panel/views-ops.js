@@ -54,6 +54,37 @@
     ${["vehicle_id", "customer_id", "lead_id", "sale_id"].map(k => t[k] ? `<input type="hidden" name="${k}" value="${t[k]}">` : "").join("")}`,
     submit: async d => { if (t.id) await L.put("/api/tasks/" + t.id, d); else await L.post("/api/tasks", d); L.toast("Tarea guardada"); L.invalidateCounts(); L.render(); } });
 
+  // ---------- Pruebas de manejo ----------
+  L.actions.startTestDrive = async (pre = {}) => {
+    const v = pre.vehicle;
+    const vs = v ? `<input type="hidden" name="vehicle_id" value="${v.id}"><p>Unidad: <b>${x(v.code)} · ${x(v.brand)} ${x(v.model)} ${v.year || ""}</b> · ${x(v.plate || "s/dominio")}</p>` : await vehicleSelect("publicado,listo,reservado,preparacion");
+    L.formModal({ title: "Salida a prueba de manejo", wide: true, ok: "Registrar salida", fields: `${vs}
+      ${pre.customer ? `<input type="hidden" name="customer_id" value="${pre.customer.id}"><p>Cliente: <b>${x(pre.customer.name)}</b></p>` : L.customerPicker()}
+      <fieldset><legend>Conductor</legend><div class="grid2">${fld("driver_name", "Nombre del conductor (si no es el cliente)", "")}${fld("driver_doc", "DNI del conductor", "", { required: true })}
+        ${fld("license_number", "N° de licencia de conducir", "", { required: true })}${fld("license_expiry", "Vencimiento de la licencia", "", { type: "date", required: true })}</div>
+        <p class="muted small">Verificá la licencia física. No se puede iniciar una prueba con la licencia vencida.</p></fieldset>
+      <div class="grid3">${fld("km_out", "Km de salida", v?.km ?? "", { type: "number", step: 1, min: 0 })}${fld("companion_user_id", "Acompañante de la agencia", L.user.id, { type: "select", options: L.userOptions(), empty: false })}${fld("out_at", "Salida", "", { type: "datetime-local", hint: "Vacío = ahora" })}</div>
+      ${fld("notes", "Observaciones (recorrido, condiciones)", "", { full: true })}${pre.lead_id ? `<input type="hidden" name="lead_id" value="${pre.lead_id}">` : ""}`,
+      onOpen: f => L.bindPickers(f),
+      submit: async d => {
+        const body = { ...d, ...L.pickerValue(d) }; if (!body.customer_id && !body.customer) throw new Error("Elegí el cliente");
+        const r = await L.post("/api/test-drives", body); L.toast("Salida registrada"); L.invalidateCounts(); L.render();
+        setTimeout(async () => { if (await L.confirm("¿Imprimir la constancia para que firme el conductor?", { ok: "Imprimir" })) { const t = (await L.get("/api/test-drives")).rows.find(z => z.id === r.id); if (t) L.printTestDrive(t); } }, 60);
+      } });
+  };
+  L.actions.finishTestDrive = t => L.formModal({ title: `Regreso de prueba — ${t.vehicle_code}`, ok: "Registrar regreso", fields: `<p>${x(t.vehicle_title)} · conductor ${x(t.driver_name)} · salió ${L.dt(t.out_at)} con ${t.km_out !== null ? L.num(t.km_out) + " km" : "km sin registrar"}</p>
+    <div class="grid2">${fld("km_back", "Km de regreso", t.km_out ?? "", { type: "number", step: 1, min: t.km_out || 0, required: true })}${fld("back_at", "Regreso", "", { type: "datetime-local", hint: "Vacío = ahora" })}</div>
+    ${fld("damage", "Volvió con daños o novedades", false, { type: "checkbox" })}${fld("return_notes", "Observaciones del regreso", "", { type: "textarea", full: true, rows: 2 })}`,
+    submit: async d => { await L.post(`/api/test-drives/${t.id}/finish`, d); L.toast(d.damage ? "Regreso registrado. Se creó una tarea para revisar la novedad." : "Regreso registrado"); L.invalidateCounts(); L.render(); } });
+  L.printTestDrive = t => L.print("Prueba de manejo " + t.id, `<h2>Constancia de prueba de manejo N° ${String(t.id).padStart(5, "0")}</h2>
+    <table><tbody><tr><th>Unidad</th><td>${x(t.vehicle_title)} · Dominio ${x(t.plate || "—")} · Código ${x(t.vehicle_code)}</td></tr>
+    <tr><th>Conductor</th><td>${x(t.driver_name)} · DNI ${x(t.driver_doc)}</td></tr><tr><th>Licencia</th><td>N° ${x(t.license_number)} · vence ${L.date(t.license_expiry)}</td></tr>
+    <tr><th>Cliente</th><td>${x(t.customer_name)}</td></tr><tr><th>Acompañante</th><td>${x(t.companion_name || "")}</td></tr>
+    <tr><th>Salida</th><td>${L.dt(t.out_at)} · km ${t.km_out ?? "—"}</td></tr><tr><th>Regreso</th><td>${t.back_at ? L.dt(t.back_at) + " · km " + t.km_back : "_______________ · km ________"}</td></tr>
+    <tr><th>Observaciones</th><td>${x([t.notes, t.return_notes].filter(Boolean).join(" · "))}</td></tr></tbody></table>
+    <p>El conductor declara poseer licencia de conducir vigente, conducir respetando las normas de tránsito y las indicaciones del acompañante, y se hace responsable por las infracciones que cometa durante la prueba.</p>
+    <div class="sig"><div>Firma y aclaración del conductor</div><div>Acompañante — ${x(L.meta.settings.business.name)}</div></div>`);
+
   L.actions.newReservation = async (pre = {}) => {
     const s = L.meta.settings;
     const v = pre.vehicle;

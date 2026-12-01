@@ -17,6 +17,8 @@ function todayAR(offsetDays = 0) {
   const d = new Date(Date.now() - 3 * 3600 * 1000 + offsetDays * 86400000);
   return d.toISOString().slice(0, 10);
 }
+// Fecha y hora local de Argentina en formato de <input type="datetime-local"> (AAAA-MM-DDTHH:MM).
+function nowLocal() { return new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 16); }
 function addMonths(dateStr, months) {
   const [y, m, d] = dateStr.split("-").map(Number);
   const base = new Date(Date.UTC(y, m - 1 + months, 1));
@@ -152,7 +154,7 @@ function parseCsv(text) {
 }
 
 module.exports = {
-  HttpError, bad, notFound, forbidden, conflict, r2, nowIso, todayAR, addMonths, daysBetween, slugify,
+  HttpError, bad, notFound, forbidden, conflict, r2, nowIso, nowLocal, todayAR, addMonths, daysBetween, slugify,
   hashPassword, verifyPassword, tokenHash, str, num, date, datetime, oneOf, currency, bool, idOrNull, email, phone,
   normPhone, plate, escapeHtml, fmtMoney, fmtKm, toCsv, parseCsv
 };

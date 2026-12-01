@@ -278,11 +278,15 @@
     const actionBtns = [];
     if (canW && v.allowed_transitions.length && !v.deleted_at) actionBtns.push(`<div class="dropdown"><button class="btn ghost" data-dd>Cambiar estado ▾</button><div class="dd-menu hidden">${v.allowed_transitions.map(t => `<button data-status="${t}">${x(st[t])}</button>`).join("")}</div></div>`);
     if (canW && v.status === "listo") actionBtns.push(`<button class="btn" data-status="publicado">Publicar en el sitio</button>`);
+    const tdOut = (v.test_drives || []).find(t => t.status === "en_curso");
+    if (L.can("leads.write") && tdOut) actionBtns.unshift(`<button class="btn" data-td-back="${tdOut.id}">🚗 En prueba — registrar regreso</button>`);
+    else if (L.can("leads.write") && ["publicado", "listo", "reservado", "preparacion"].includes(v.status)) actionBtns.push(`<button class="btn ghost" data-td>Prueba de manejo</button>`);
     if (L.can("deals.write") && ["publicado", "listo"].includes(v.status)) actionBtns.push(`<button class="btn ghost" data-reserve>Reservar</button>`);
     if (L.can("deals.write") && ["publicado", "listo", "reservado"].includes(v.status)) actionBtns.push(`<button class="btn" data-sell>Vender</button>`);
     if (["publicado", "reservado"].includes(v.status)) actionBtns.push(`<a class="btn ghost" href="/autos/${x(v.slug)}" target="_blank" rel="noopener">Ver en el sitio ↗</a>`);
     if (["listo", "publicado", "reservado"].includes(v.status)) actionBtns.push(`<button class="btn ghost" data-adtext>Texto para publicar</button>`);
     actionBtns.push(`<button class="btn ghost" data-print>Imprimir ficha</button>`);
+    if (["listo", "publicado", "reservado"].includes(v.status)) actionBtns.push(`<button class="btn ghost" data-sticker>Ficha de parabrisas</button>`);
     if (L.can("vehicles.status") && !v.deleted_at && !["reservado", "vendido", "entregado"].includes(v.status)) actionBtns.push(`<button class="btn ghost danger" data-delete>Dar de baja</button>`);
     if (L.can("vehicles.status") && v.deleted_at) actionBtns.push(`<button class="btn" data-restore>Restaurar</button>`);
     const body = await tabContent(tab, v);
@@ -362,6 +366,7 @@
       case "tareas": return `<div class="card"><div class="card-head"><h3>Tareas de preparación y seguimiento</h3><button class="btn small" data-new-task>+ Nueva tarea</button></div>${L.tasksTable(v.tasks)}</div>`;
       case "consultas": return `<div class="card"><div class="card-head"><h3>Consultas recibidas por esta unidad</h3>${L.can("leads.write") ? `<button class="btn small" data-new-lead>+ Registrar consulta</button>` : ""}</div>
         ${L.table(v.leads, [{ l: "Fecha", f: l => L.dt(l.created_at) }, { l: "Cliente", f: l => `<a href="#/cliente/${l.customer_id}">${x(l.customer_name)}</a><br><small class="muted">${x(l.customer_phone || "")}</small>` }, { l: "Origen", k: "source" }, { l: "Estado", f: l => L.lstatus(l.status) }, { l: "Mensaje", f: l => `<small>${x((l.message || "").slice(0, 120))}</small>` }], { onRow: l => "#/consultas?lead=" + l.id, empty: "Sin consultas para esta unidad." })}</div>
+        <div class="card"><h3>Pruebas de manejo</h3>${L.table(v.test_drives || [], [{ l: "Salida", f: t => L.dt(t.out_at) }, { l: "Conductor", f: t => `${x(t.driver_name)}<br><small class="muted">${x(t.customer_name)}</small>` }, { l: "Km", cls: "r", f: t => t.km_back !== null ? `${L.num(t.km_out)} → ${L.num(t.km_back)}` : (t.km_out !== null ? L.num(t.km_out) : "—") }, { l: "Estado", f: t => L.badge(t.status === "en_curso" ? "En curso" : t.status === "finalizada" ? (t.damage ? "Con novedades" : "Finalizada") : "Cancelada", t.status === "en_curso" ? "amber" : t.damage ? "red" : t.status === "finalizada" ? "green" : "gray") }, { l: "", f: t => `<button class="link small" data-td-print="${t.id}">Constancia</button>` }], { empty: "Sin pruebas de manejo registradas." })}</div>
         <div class="card"><div class="card-head"><h3>Clientes que podrían estar interesados</h3></div>
         <p class="muted small">Clientes que consultaron por la misma marca o modelo en los últimos 6 meses, o que lo anotaron entre sus intereses. Avisales cuando la unidad esté publicada.</p>
         <div data-matches><p class="muted">Buscando coincidencias…</p></div></div>`;
@@ -464,6 +469,10 @@
       }));
     }).catch(e => { mbox.innerHTML = `<p class="muted">${x(e.message)}</p>`; });
     $("[data-adtext]", m)?.addEventListener("click", () => adText(v));
+    $("[data-sticker]", m)?.addEventListener("click", () => printSticker(v));
+    $$("[data-td-print]", m).forEach(b => b.addEventListener("click", () => L.printTestDrive((v.test_drives || []).find(t => t.id === Number(b.dataset.tdPrint)))));
+    $("[data-td]", m)?.addEventListener("click", () => L.actions.startTestDrive({ vehicle: v }));
+    $("[data-td-back]", m)?.addEventListener("click", () => L.actions.finishTestDrive((v.test_drives || []).find(t => t.id === Number($("[data-td-back]", m).dataset.tdBack))));
     L.bindTaskRows(m); L.bindDocs(m);
   };
 
@@ -554,6 +563,27 @@
         $$("[data-k]", mo).forEach(b => b.addEventListener("click", () => { $$("[data-k]", mo).forEach(z => z.classList.toggle("on", z === b)); ta.value = lines(b.dataset.k); }));
         $("[data-copy]", mo).addEventListener("click", () => { ta.select(); (navigator.clipboard ? navigator.clipboard.writeText(ta.value) : Promise.reject()).then(() => L.toast("Texto copiado"), () => { document.execCommand("copy"); L.toast("Texto copiado"); }); });
       } });
+  }
+  // Ficha para exhibir en el parabrisas del salón: precio grande, datos clave y dirección de la ficha web.
+  function printSticker(v) {
+    const s = L.meta.settings; const b = s.business;
+    const url = (b.site_url || location.origin).replace(/^https?:\/\//, "").replace(/\/$/, "") + "/autos/" + v.slug;
+    const price = s.site.show_prices && v.list_price ? money(v.list_price, v.currency) : "Consultar";
+    const w = window.open("", "_blank"); if (!w) return L.toast("Permití las ventanas emergentes para imprimir", "err");
+    w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Parabrisas ${x(v.code)}</title><style>
+      @page{size:A4;margin:12mm}body{font-family:Arial,sans-serif;margin:0;color:#111}.st{border:6px solid #d3202a;border-radius:18px;padding:28px;min-height:250mm;display:flex;flex-direction:column;gap:14px}
+      .hd{display:flex;justify-content:space-between;align-items:center}.hd img{height:90px}h1{font-size:46px;margin:0;line-height:1.05}h2{font-size:26px;margin:0;color:#444;font-weight:400}
+      .price{font-size:78px;font-weight:900;color:#d3202a;margin:6px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 24px;font-size:22px}.grid b{display:block;font-size:14px;color:#666;text-transform:uppercase}
+      .feats{font-size:18px;color:#333}.ft{margin-top:auto;border-top:2px solid #ddd;padding-top:12px;font-size:20px}.ft .u{font-size:22px;font-weight:700;word-break:break-all}
+      @media print{button{display:none}}</style></head><body><div class="st">
+      <div class="hd"><div><h1>${x(v.brand)} ${x(v.model)}</h1><h2>${x(v.version || "")}</h2></div><img src="${location.origin}${x(b.logo_url || "/assets/logo-web.png")}" alt=""></div>
+      <div class="price">${x(price)}</div>
+      <div class="grid">${[["Año", v.year], ["Kilómetros", v.km !== null ? L.num(v.km) : null], ["Combustible", v.fuel], ["Transmisión", v.transmission], ["Motor", v.engine], ["Color", v.color],
+        ["VTV", v.vtv_until && v.vtv_until >= L.today() ? "Vigente hasta " + date(v.vtv_until) : null], ["Garantía", v.warranty_info]].filter(r => r[1]).map(r => `<div><b>${r[0]}</b>${x(r[1])}</div>`).join("")}</div>
+      ${v.features.length ? `<div class="feats"><b>Equipamiento:</b> ${v.features.map(x).join(" · ")}</div>` : ""}
+      <div class="ft">Fotos y todos los datos en: <div class="u">${x(url)}</div>${b.whatsapp ? `WhatsApp: <b>${x(b.whatsapp)}</b> · ` : ""}${b.phone ? `Tel: ${x(b.phone)} · ` : ""}Código ${x(v.code)}</div>
+      </div></body></html>`);
+    w.document.close(); setTimeout(() => w.print(), 400);
   }
   function printVehicle(v) {
     L.print("Ficha " + v.code, `<h2>${x(v.brand)} ${x(v.model)} ${x(v.version || "")} ${v.year || ""}</h2>

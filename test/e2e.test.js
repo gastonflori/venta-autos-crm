@@ -396,3 +396,36 @@ test("Catálogo: parámetros desconocidos no cuentan como filtros", async () => 
   const f = await (await req("anon", "GET", "/autos?marca=Ford&utm_source=x", null, true)).text();
   assert.ok(f.includes("Filtros (1)"));
 });
+
+test("Ciclo 10: VTV en la ficha pública y registro de pruebas de manejo", async () => {
+  const future = new Date(Date.now() + 200 * 86400000).toISOString().slice(0, 10);
+  const { id } = await ok("admin", "POST", "/api/vehicles", { brand: "Nissan", model: "Versa", year: 2021, km: 40000, currency: "ARS", list_price: 15000000, purchase_price: 12000000, vtv_until: future, docs_pending: "Secreto interno" });
+  await ok("admin", "POST", `/api/vehicles/${id}/status`, { status: "listo" });
+  await ok("admin", "POST", `/api/vehicles/${id}/status`, { status: "publicado", force: true });
+  const v = await ok("admin", "GET", `/api/vehicles/${id}`);
+  const html = await (await req("anon", "GET", `/autos/${v.slug}`, null, true)).text();
+  assert.ok(html.includes("VTV vigente hasta") && html.includes(future.split("-").reverse().join("/")));
+  assert.ok(!html.includes("Secreto interno") && !html.includes("12.000.000"));
+  await ok("admin", "PUT", "/api/settings/site", { value: { show_vtv: false } });
+  assert.ok(!(await (await req("anon", "GET", `/autos/${v.slug}`, null, true)).text()).includes("VTV vigente"));
+  await ok("admin", "PUT", "/api/settings/site", { value: { show_vtv: true } });
+
+  const cust = await ok("vendedor", "POST", "/api/customers", { name: "Conductor Prueba", phone: "+54 9 342 900-0001", doc_number: "33222111" });
+  const lead = await ok("vendedor", "POST", "/api/leads", { customer_id: cust.id, vehicle_id: id, source: "Salón" });
+  const vencida = await req("vendedor", "POST", "/api/test-drives", { vehicle_id: id, customer_id: cust.id, license_number: "L-1", license_expiry: "2020-01-01" });
+  assert.equal(vencida.status, 400, "licencia vencida rechazada");
+  const td = await ok("vendedor", "POST", "/api/test-drives", { vehicle_id: id, customer_id: cust.id, lead_id: lead.id, license_number: "L-123", license_expiry: future, km_out: 40000 });
+  assert.equal((await req("admin", "POST", "/api/test-drives", { vehicle_id: id, customer_id: cust.id, license_number: "L-9", license_expiry: future })).status, 409, "una sola prueba activa por unidad");
+  const leads = await ok("admin", "GET", `/api/leads?vehicle_id=${id}`);
+  assert.equal(leads.rows[0].status, "visita");
+  const dash = await ok("admin", "GET", "/api/dashboard");
+  assert.equal(dash.test_drives_out, 1);
+  assert.equal((await req("vendedor", "POST", `/api/test-drives/${td.id}/finish`, { km_back: 39000 })).status, 400, "km de regreso menor al de salida");
+  assert.equal((await req("vendedor", "POST", `/api/test-drives/${td.id}/finish`, { km_back: 40012, damage: true })).status, 400, "daño sin descripción");
+  await ok("vendedor", "POST", `/api/test-drives/${td.id}/finish`, { km_back: 40012, damage: true, return_notes: "Rayón en paragolpes" });
+  const after = await ok("admin", "GET", `/api/vehicles/${id}`);
+  assert.equal(after.km, 40012, "el km de la unidad se actualiza");
+  assert.ok(after.tasks.some(t => /Revisar novedad/.test(t.title)), "se crea tarea por la novedad");
+  assert.ok(after.test_drives[0].driver_doc === "33222111", "toma el DNI del cliente");
+  assert.equal((await ok("admin", "GET", "/api/dashboard")).test_drives_out, 0);
+});
