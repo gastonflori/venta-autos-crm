@@ -336,3 +336,14 @@ test("Ciclo 2: interesados compatibles y paginación del catálogo", async () =>
   assert.ok(p2.includes('content="noindex"'));
   void c1; void c2;
 });
+
+test("Ciclo 3: plantillas de mensajes configurables", async () => {
+  await ok("admin", "PUT", "/api/settings/messages", { value: { saludo: "Buenas {nombre}, {agencia} acá.", inventada: "x" } });
+  const s = await ok("admin", "GET", "/api/settings");
+  assert.equal(s.messages.saludo, "Buenas {nombre}, {agencia} acá.");
+  assert.equal(s.messages.inventada, undefined);
+  assert.ok(s.messages.recordatorio_cuota.includes("{detalle}"), "las demás plantillas conservan su valor");
+  assert.equal((await req("vendedor", "PUT", "/api/settings/messages", { value: { saludo: "x" } })).status, 403);
+  const meta = await ok("vendedor", "GET", "/api/meta");
+  assert.equal(meta.settings.messages.saludo, "Buenas {nombre}, {agencia} acá.");
+});

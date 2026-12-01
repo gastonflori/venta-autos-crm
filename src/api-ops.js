@@ -603,6 +603,15 @@ module.exports = function register(app) {
     if (out.installments?.due_soon.count) alerts.push({ level: "baja", text: `${out.installments.due_soon.count} cuota(s) vencen en ${s.commercial.installment_alert_days} días`, link: "#/cuotas?filter=proximas" });
     const consExp = db.prepare("SELECT COUNT(*) n FROM vehicles WHERE origin = 'consignacion' AND deleted_at IS NULL AND consignment_until IS NOT NULL AND consignment_until <= ? AND status IN ('ingresado','revision','preparacion','listo','publicado')").get(U.todayAR(7)).n;
     if (consExp) alerts.push({ level: "media", text: `${consExp} consignación(es) vencen en 7 días o menos`, link: "#/stock?origin=consignacion" });
+    // Unidades publicadas/listas que tienen clientes compatibles todavía sin oportunidad abierta
+    try {
+      const pub = db.prepare("SELECT id FROM vehicles WHERE deleted_at IS NULL AND status IN ('publicado','listo') ORDER BY id DESC LIMIT 60").all();
+      const handler = app.routes.find(rt => rt.method === "GET" && rt.re.test("/api/vehicles/1/matches"));
+      let withMatches = 0, firstId = null;
+      if (handler && ctx.can("customers.read")) for (const v of pub) { const m = handler.handler({ ...ctx, params: { id: v.id } }); if (m.rows.length) { withMatches++; firstId = firstId || v.id; } }
+      out.units_with_matches = withMatches;
+      if (withMatches) alerts.push({ level: "baja", text: `${withMatches} unidad(es) disponibles con clientes que podrían estar interesados`, link: `#/vehiculo/${firstId}/consultas` });
+    } catch (e) { void e; }
     out.alerts = alerts;
     out.recent = db.prepare(`SELECT at, user_name, entity, entity_id, action, summary FROM audit_log WHERE action NOT IN ('login') ${ctx.can("audit.read") ? "" : "AND entity IN ('vehicle','lead','customer')"} ORDER BY id DESC LIMIT 15`).all();
     out.agenda = db.prepare("SELECT t.id, t.title, t.type, t.due_at, t.priority, v.code AS vehicle_code, c.name AS customer_name FROM tasks t LEFT JOIN vehicles v ON v.id = t.vehicle_id LEFT JOIN customers c ON c.id = t.customer_id WHERE t.status IN ('pendiente','en_curso') AND t.due_at IS NOT NULL AND t.due_at <= ? ORDER BY t.due_at LIMIT 8").all(U.todayAR(1) + "T23:59");
@@ -715,7 +724,7 @@ module.exports = function register(app) {
   });
 
   // ---------- Configuración y usuarios ----------
-  const SETTING_KEYS = ["business", "site", "commercial", "lists", "checklist"];
+  const SETTING_KEYS = ["business", "site", "commercial", "lists", "checklist", "messages"];
   r("GET", "/api/settings", { perm: "settings" }, ctx => C.getSettings(ctx.db));
   r("PUT", "/api/settings/:key", { perm: "settings" }, ctx => {
     const key = ctx.params.key;
@@ -730,6 +739,9 @@ module.exports = function register(app) {
         if (k in v) v[k] = U.num(v[k], { min, max, label: k }) ?? 0;
       if ("commission_base" in v) v.commission_base = U.oneOf(v.commission_base, ["margen", "precio"], { label: "Base de comisión" });
       if ("default_currency" in v) v.default_currency = U.currency(v.default_currency);
+    }
+    if (key === "messages") {
+      for (const k of Object.keys(v)) { if (!["saludo", "consulta", "unidad_nueva", "recordatorio_cuota", "portal"].includes(k)) delete v[k]; else v[k] = String(v[k] || "").slice(0, 1000); }
     }
     if (key === "business") {
       if (v.whatsapp && !/^\+?\d[\d\s-]{7,}$/.test(v.whatsapp)) throw U.bad("WhatsApp: usá formato internacional, ej. +54 9 342 555 1234");

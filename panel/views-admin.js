@@ -102,7 +102,7 @@
   };
 
   // ---------- Configuración ----------
-  const CTABS = [["agencia", "Agencia"], ["sitio", "Sitio público"], ["comercial", "Parámetros"], ["listas", "Listas"], ["checklist", "Checklist de ingreso"], ["usuarios", "Usuarios"], ["respaldo", "Respaldo"], ["demo", "Datos de demostración"], ["integraciones", "Integraciones"]];
+  const CTABS = [["agencia", "Agencia"], ["sitio", "Sitio público"], ["comercial", "Parámetros"], ["listas", "Listas"], ["mensajes", "Mensajes"], ["checklist", "Checklist de ingreso"], ["usuarios", "Usuarios"], ["respaldo", "Respaldo"], ["demo", "Datos de demostración"], ["integraciones", "Integraciones"]];
   L.views.config = async r => {
     if (!L.can("settings")) return `<div class="empty">Solo el administrador puede modificar la configuración.</div>`;
     const tab = r.q.tab || "agencia";
@@ -137,6 +137,14 @@
     if (tab === "listas") { const l = s.lists; const ta = (k, label) => fld(k, label + " (una por línea)", (l[k] || []).join("\n"), { type: "textarea", rows: 6 });
       body = `<form class="form card" data-key="lists"><div class="grid2">${ta("expense_categories", "Categorías de gastos de unidades")}${ta("general_categories", "Categorías de ingresos/egresos generales")}${ta("payment_methods", "Medios de pago")}${ta("lead_sources", "Orígenes de consultas")}${ta("lost_reasons", "Motivos de descarte")}${ta("delivery_checklist", "Checklist de entrega (se crea en cada venta)")}</div>
       ${ta("features", "Equipamiento sugerido")}<div class="form-actions"><button class="btn">Guardar</button></div></form>`; }
+    if (tab === "mensajes") { const ms = s.messages || {};
+      body = `<form class="form card" data-key="messages"><p class="muted">Plantillas para los botones de WhatsApp del panel. Variables disponibles: <code>{nombre}</code> (primer nombre del cliente), <code>{agencia}</code>, <code>{vehiculo}</code>, <code>{link}</code>, <code>{detalle}</code> y <code>{total}</code> (cuotas). El mensaje siempre se abre en WhatsApp para revisarlo antes de enviar.</p>
+        ${fld("saludo", "Saludo general (ficha del cliente)", ms.saludo, { type: "textarea", full: true, rows: 2 })}
+        ${fld("consulta", "Respuesta a una consulta por una unidad", ms.consulta, { type: "textarea", full: true, rows: 2 })}
+        ${fld("unidad_nueva", "Aviso de unidad nueva a interesados", ms.unidad_nueva, { type: "textarea", full: true, rows: 2 })}
+        ${fld("recordatorio_cuota", "Recordatorio de cuotas", ms.recordatorio_cuota, { type: "textarea", full: true, rows: 2 })}
+        ${fld("portal", "Invitación al portal del cliente", ms.portal, { type: "textarea", full: true, rows: 2 })}
+        <div class="form-actions"><button class="btn">Guardar</button></div></form>`; }
     if (tab === "checklist") body = `<div class="card"><p class="muted">Ítems que se crean en cada inspección. Tipo: <b>manual</b> (dato cargado), <b>interna</b> (revisión de la agencia), <b>oficial</b> (organismo externo: exige N° de comprobante para darlo por verificado).</p>
       <div id="ckl">${s.checklist.map(it => ckRow(it)).join("")}</div><button class="link" data-add-ck>+ Agregar ítem</button><div class="form-actions"><button class="btn" data-save-ck>Guardar checklist</button></div></div>`;
     if (tab === "usuarios") { const u = await L.get("/api/users"); L._users = u.rows;

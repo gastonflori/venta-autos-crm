@@ -64,6 +64,8 @@
         .catch(function (e) { msg.textContent = e.message; msg.classList.add("err"); });
     });
   });
+  var pp = document.querySelector("[data-print-page]");
+  if (pp) pp.addEventListener("click", function () { window.print(); });
   var lo = document.querySelector("[data-portal-logout]");
   if (lo) lo.addEventListener("click", function () { post("/api/public/portal/logout", {}).then(function () { location.href = "/mi-cuenta"; }); });
 })();

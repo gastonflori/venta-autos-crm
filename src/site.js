@@ -325,7 +325,7 @@ ${latest.length ? `<div class="grid">${latest.map(v => card(v, s)).join("")}</di
       const st = { pagada: "Pagada", parcial: "Pago parcial", pendiente: "Pendiente", vencida: "Vencida" };
       const totals = Object.entries(a.totals).filter(([, v]) => v > 0.009);
       body = `<section class="wrap block portal">
-  <div class="portal-head"><div><h1>Hola, ${e(c.name.split(" ")[0])}</h1><p>Estado de tu cuenta en ${e(s.business.name)} al ${e(U.todayAR().split("-").reverse().join("/"))}.</p></div><button class="btn ghost" data-portal-logout>Cerrar sesión</button></div>
+  <div class="portal-head"><div><h1>Hola, ${e(c.name.split(" ")[0])}</h1><p>Estado de tu cuenta en ${e(s.business.name)} al ${e(U.todayAR().split("-").reverse().join("/"))}.</p></div><div class="row-btns"><button class="btn ghost" data-print-page>Imprimir / guardar PDF</button><button class="btn ghost" data-portal-logout>Cerrar sesión</button></div></div>
   <div class="portal-total ${totals.length ? "debt" : "ok"}">${totals.length ? `<span>Saldo pendiente</span>${totals.map(([cur, v]) => `<strong>${e(fmtMoney(v, cur))}</strong>`).join(" · ")}` : "<span>No tenés saldos pendientes</span><strong>Al día ✓</strong>"}</div>
   ${a.reservations.length ? `<h2>Reservas</h2>${a.reservations.map(r => `<div class="pcard"><strong>${e(r.vehicle)}</strong><p>Seña ${e(fmtMoney(r.deposit_amount, r.currency))} · vence ${e(r.expires_at.split("-").reverse().join("/"))}</p></div>`).join("")}` : ""}
   <h2>Mis operaciones</h2>

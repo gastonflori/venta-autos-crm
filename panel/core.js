@@ -310,6 +310,13 @@ window.L = (function () {
       ({ lead: () => L.actions.newLead(), cliente: () => L.actions.newCustomer(), reserva: () => L.actions.newReservation(), venta: () => L.actions.newSale(), mov: () => L.actions.newMovement(), gasto: () => L.actions.newExpense(), tarea: () => L.actions.newTask() })[b.dataset.q]();
     }) });
   L.actions = {};
+  // Plantillas de mensajes (Configuración → Mensajes). Variables: {nombre} {agencia} {vehiculo} {link} {detalle} {total}
+  L.tpl = (key, vars = {}) => {
+    const t = (L.meta.settings.messages || {})[key] || "";
+    const all = { agencia: L.meta.settings.business.name, ...vars };
+    return t.replace(/\{(\w+)\}/g, (m, k) => all[k] !== undefined && all[k] !== null ? String(all[k]) : "").replace(/\s+([.,!?])/g, "$1").replace(/ {2,}/g, " ").trim();
+  };
+  L.first = name => String(name || "").split(" ")[0];
 
   // ---------- Imágenes: redimensión en el navegador ----------
   L.resizeImage = (file, max = 1600, quality = 0.82) => new Promise((resolve, reject) => {

@@ -155,6 +155,13 @@ const DEFAULT_SETTINGS = {
     features: ["Aire acondicionado", "Dirección asistida", "Levantavidrios eléctricos", "Cierre centralizado", "ABS", "Airbags frontales", "Airbags laterales", "Control de estabilidad", "Cámara de retroceso", "Sensores de estacionamiento", "Pantalla multimedia", "Apple CarPlay / Android Auto", "Bluetooth", "Llantas de aleación", "Techo solar", "Tapizado de cuero", "Climatizador automático", "Control crucero", "Faros LED", "4x4"],
     delivery_checklist: ["Saldo cancelado o plan de pagos firmado", "Documentación de transferencia preparada", "Unidad lavada y revisada", "Entrega de llaves y duplicados", "Entrega de manual y documentación", "Constancia de entrega firmada"]
   },
+  messages: {
+    saludo: "Hola {nombre}, te escribo de {agencia}.",
+    consulta: "Hola {nombre}! Te escribo de {agencia} por tu consulta sobre el {vehiculo}. ¿Seguís interesado/a?",
+    unidad_nueva: "Hola {nombre}! Te escribo de {agencia}: ingresó un {vehiculo} que puede interesarte. Mirá fotos y datos acá: {link}",
+    recordatorio_cuota: "Hola {nombre}, te recordamos desde {agencia}: {detalle}. Total {total}. Cualquier consulta, escribinos. ¡Gracias!",
+    portal: "Hola {nombre}! Te habilitamos el acceso a tu cuenta en {agencia}. Creá tu contraseña acá: {link}"
+  },
   checklist: DEFAULT_CHECKLIST,
   demo: { loaded: false }
 };

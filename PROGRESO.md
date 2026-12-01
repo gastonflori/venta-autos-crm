@@ -53,15 +53,22 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - **Cuotas:** "Recordar a todos por WhatsApp", un mensaje por cliente que agrupa sus cuotas vencidas o próximas.
 - **Probado:** 19 pruebas E2E (nueva: coincidencias y paginación con 30 unidades) y prueba en navegador de escritorio y celular, sin errores de JavaScript.
 
+### Ciclo 3 (01/12/2026): mensajes y control de dinero
+- **Plantillas de WhatsApp configurables:** se editan en Configuración → Mensajes (saludo, respuesta a consulta, unidad nueva, recordatorio de cuota, invitación al portal), con variables `{nombre}`, `{agencia}`, `{vehiculo}`, `{link}`, `{detalle}` y `{total}`. Las usan todos los botones de WhatsApp del panel.
+- **Comprobante de liquidación de consignación:** se imprime al pagarle al consignante (precio, retención, neto, pagado y saldo).
+- **Portal del cliente:** botón "Imprimir / guardar PDF" del estado de cuenta, con estilos de impresión.
+- **Tablero:** alerta de unidades disponibles con clientes que podrían estar interesados.
+- **Probado:** 20 pruebas E2E (nueva: plantillas y permisos), prueba en navegador de plantillas y del comprobante de liquidación con importes verificados, y alerta en el tablero.
+
 ## Tareas priorizadas
 
-1. Plantillas de mensajes de WhatsApp configurables (saludo, seguimiento, recordatorio de cuota, unidad nueva).
-2. Alerta "unidad publicada con interesados compatibles" en el tablero.
-3. Liquidación de consignaciones: comprobante imprimible para el consignante al pagar.
-4. Recibos y estado de cuenta descargables desde el portal del cliente.
-5. Rendimiento: caché de cálculos del tablero si el stock supera ~500 unidades.
+1. Rendimiento: el tablero calcula coincidencias y economía unidad por unidad; con más de ~300 unidades conviene cachear o calcular por consulta SQL.
+2. Seguimiento posventa automático: tareas a 7 y 30 días de la entrega (configurable).
+3. Vencimiento de documentación de unidades en stock (VTV, verificación) con alerta.
+4. Historial de cambios de estado de las consultas en reportes (tiempo promedio por etapa).
+5. Importación de clientes por CSV.
 7. Integraciones que requieren credenciales (documentadas en el README): WhatsApp API, SMTP, Mercado Libre, ARCA.
 
 ## Próxima tarea exacta
 
-Ciclo 3, tarea 1: plantillas de WhatsApp configurables en Configuración → Listas, usadas en consultas, cuotas e interesados.
+Ciclo 4, tarea 2: seguimiento posventa automático (crear tareas de posventa a N días de la entrega; N configurable en Parámetros), con prueba E2E.

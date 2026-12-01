@@ -116,7 +116,26 @@
   L.actions.payExpense = e => L.formModal({ title: `Pagar: ${e.category}`, ok: "Registrar pago", fields: `<p>${x(e.description || "")} — saldo ${money(U_bal(e), e.currency)}</p>
     <div class="grid2">${fld("amount", "Importe", U_bal(e), { type: "number", min: 0.01, required: true })}${fld("date", "Fecha", L.today(), { type: "date" })}
     ${fld("method", "Medio de pago", "", { type: "select", options: L.methodOptions() })}${fld("account_id", "Caja / cuenta", "", { type: "select", options: L.accountOptions(e.currency), required: true })}</div>`,
-    submit: async d => { await L.post(`/api/expenses/${e.id}/pay`, d); L.toast("Pago registrado en caja"); L.render(); } });
+    submit: async d => {
+      await L.post(`/api/expenses/${e.id}/pay`, d); L.toast("Pago registrado en caja"); L.render();
+      if (e.kind === "liquidacion_consignacion" && e.sale_id && await L.confirm("¿Imprimir el comprobante de liquidación para el consignante?", { ok: "Imprimir" })) printSettlement(e.sale_id, Number(d.amount), d.date, d.method);
+    } });
+  async function printSettlement(saleId, paidNow, date0, method) {
+    const s = await L.get("/api/sales/" + saleId).catch(L.fail); if (!s) return;
+    const liq = (s.expenses || []).find(z => z.kind === "liquidacion_consignacion");
+    const v = await L.get("/api/vehicles/" + s.vehicle.id).catch(() => null);
+    const owner = v?.owner?.name || liq?.payee || "";
+    const bal = liq ? Math.round((liq.amount - liq.paid) * 100) / 100 : 0;
+    L.print("Liquidación consignación " + s.vehicle.code, `<h2>Liquidación de consignación</h2>
+      <p>Consignante: <b>${x(owner)}</b><br>Unidad: ${x(s.vehicle.title)} ${s.vehicle.year || ""} · Dominio ${x(s.vehicle.plate || "—")} · Código ${x(s.vehicle.code)}</p>
+      <table><tbody><tr><th>Precio de venta (operación ${x(s.number)}, ${L.date(s.date)})</th><td class="r">${money(s.final_price, s.currency)}</td></tr>
+      <tr><th>Comisión / retención de la agencia</th><td class="r">− ${money(s.final_price - (liq?.amount || 0), s.currency)}</td></tr>
+      <tr><th>Total a liquidar al consignante</th><td class="r"><b>${money(liq?.amount, s.currency)}</b></td></tr>
+      <tr><th>Pagado en esta fecha (${L.date(date0 || L.today())}${method ? ", " + x(method) : ""})</th><td class="r">${money(paidNow, s.currency)}</td></tr>
+      <tr><th>Total pagado a la fecha</th><td class="r">${money(liq?.paid, s.currency)}</td></tr><tr><th>Saldo pendiente</th><td class="r">${money(bal, s.currency)}</td></tr></tbody></table>
+      <div class="sig"><div>Recibí conforme — ${x(owner)}</div><div>${x(L.meta.settings.business.name)}</div></div>`);
+  }
+  L.printSettlement = printSettlement;
   const U_bal = e => Math.round((e.amount - (e.paid || 0)) * 100) / 100;
 
   L.actions.newExpense = async (pre = {}) => {
@@ -197,7 +216,7 @@
     const c = await L.get("/api/customers/" + l.customer_id);
     const acts = c.activities.filter(a => a.lead_id === l.id || !a.lead_id);
     const S = L.meta.enums.lead_statuses; const s = L.meta.settings;
-    const wa = waUrl(l.customer_phone, `Hola ${l.customer_name.split(" ")[0]}, te escribo de ${s.business.name}${l.vehicle_title ? " por tu consulta sobre el " + l.vehicle_title : ""}.`);
+    const wa = waUrl(l.customer_phone, l.vehicle_title ? L.tpl("consulta", { nombre: L.first(l.customer_name), vehiculo: l.vehicle_title }) : L.tpl("saludo", { nombre: L.first(l.customer_name) }));
     L.modal({ title: `Consulta de ${l.customer_name}`, wide: true, body: `
       <div class="lead-top"><div>${L.lstatus(l.status)} <small class="muted">${x(l.source)} · ${L.dt(l.created_at)}</small><p><b>${x(l.vehicle_title || "Sin unidad específica")}</b>${l.vehicle_id ? ` · <a href="#/vehiculo/${l.vehicle_id}" data-close>ver unidad</a>` : ""}</p>
         <p>${x(l.customer_phone || "")} ${x(l.customer_email || "")} · <a href="#/cliente/${l.customer_id}" data-close>ficha del cliente</a></p>${l.message ? `<blockquote>${x(l.message)}</blockquote>` : ""}</div>
@@ -242,7 +261,7 @@
   L.views.cliente = async r => {
     const c = await L.get("/api/customers/" + r.id); L._c = c;
     const portal = L.can("customers.write") ? await L.get(`/api/customers/${c.id}/portal`).catch(() => null) : null;
-    const wa = waUrl(c.phone, `Hola ${c.name.split(" ")[0]}, te escribo de ${L.meta.settings.business.name}.`);
+    const wa = waUrl(c.phone, L.tpl("saludo", { nombre: L.first(c.name) }));
     const debt = {}; (c.sales || []).forEach(s => { if (s.balance > 0.009) debt[s.currency] = (debt[s.currency] || 0) + s.balance; });
     return `<div class="page"><a class="back" href="#/clientes">← Clientes</a>
       <div class="page-head"><div><h1>${x(c.name)}${L.demo(c)}</h1><p class="muted">${x([c.kind === "empresa" ? "Empresa" : "Persona", c.doc_type && c.doc_number ? `${c.doc_type} ${c.doc_number}` : "", c.city].filter(Boolean).join(" · "))}</p></div>
@@ -278,7 +297,7 @@
     $("[data-portal]", m)?.addEventListener("click", () => L.formModal({ title: "Acceso al portal del cliente", ok: "Generar enlace", fields: `<p class="muted">El cliente recibe un enlace (válido 7 días) para crear su contraseña. Con ella ve su saldo, cuotas e historial de pagos en el sitio. No ve datos internos.</p>${fld("email", "Email del cliente (usuario)", c.email, { type: "email", required: true, full: true })}`,
       submit: async d => {
         const r = await L.post(`/api/customers/${c.id}/portal`, d); const link = location.origin + r.path;
-        const wa = waUrl(c.phone, `Hola ${c.name.split(" ")[0]}! Te habilitamos el acceso a tu cuenta en ${L.meta.settings.business.name}. Creá tu contraseña acá: ${link}`);
+        const wa = waUrl(c.phone, L.tpl("portal", { nombre: L.first(c.name), link }));
         await L.modal({ title: "Enlace de activación", body: `<p>Enviale este enlace al cliente (vence el ${L.date(r.expires_at)}):</p><input class="copy" readonly value="${x(link)}"><div class="actions">${wa ? `<a class="btn wa" href="${x(wa)}" target="_blank" rel="noopener">Enviar por WhatsApp</a>` : ""}<button class="btn ghost" data-copy>Copiar</button></div>`,
           onOpen: mo => $("[data-copy]", mo).addEventListener("click", () => navigator.clipboard?.writeText(link).then(() => L.toast("Enlace copiado"))) });
         L.render();
@@ -446,7 +465,7 @@
       ${L.table(d.rows, [{ l: "Vence", f: i => `<span class="${i.status === "vencida" ? "neg" : ""}">${date(i.due_date)}</span>` }, { l: "Cliente", f: i => `<a href="#/cliente/${i.customer_id}">${x(i.customer_name)}</a><br><small>${x(i.customer_phone || "")}</small>` },
         { l: "Operación", f: i => `<a href="#/venta/${i.sale_id}">${x(i.sale_number)}</a> · ${x(i.vehicle_title)}` }, { l: "Cuota", f: i => `${i.number}/${i.count}` }, { l: "Importe", cls: "r", f: i => money(i.amount, i.currency) }, { l: "Pagado", cls: "r", f: i => money(i.paid, i.currency) },
         { l: "Saldo", cls: "r", f: i => `<b>${money(i.balance, i.currency)}</b>` }, { l: "Estado", f: i => L.badge({ pagada: "Pagada", parcial: "Parcial", pendiente: "Pendiente", vencida: `Vencida ${i.days_overdue} d` }[i.status], { pagada: "green", parcial: "amber", pendiente: "gray", vencida: "red" }[i.status]) },
-        { l: "", f: i => `${i.balance > 0.009 && L.can("installments.write") ? `<button class="btn small" data-cobrar="${i.id}">Cobrar</button>` : ""} ${i.customer_phone && i.balance > 0.009 ? `<a class="link small" target="_blank" rel="noopener" href="${x(waUrl(i.customer_phone, `Hola ${i.customer_name.split(" ")[0]}, te recordamos que la cuota ${i.number}/${i.count} de ${money(i.balance, i.currency)} ${i.status === "vencida" ? "venció" : "vence"} el ${date(i.due_date)}. ${L.meta.settings.business.name}`))}">Recordar</a>` : ""}` }],
+        { l: "", f: i => `${i.balance > 0.009 && L.can("installments.write") ? `<button class="btn small" data-cobrar="${i.id}">Cobrar</button>` : ""} ${i.customer_phone && i.balance > 0.009 ? `<a class="link small" target="_blank" rel="noopener" href="${x(waUrl(i.customer_phone, L.tpl("recordatorio_cuota", { nombre: L.first(i.customer_name), detalle: `cuota ${i.number}/${i.count} de ${money(i.balance, i.currency)} ${i.status === "vencida" ? "venció" : "vence"} el ${date(i.due_date)}`, total: money(i.balance, i.currency) })))}">Recordar</a>` : ""}` }],
         { empty: f === "vencidas" ? "No hay cuotas vencidas. 👍" : "Sin cuotas." })}</div>`;
   };
   const cuotasTabs = tab => `<nav class="tabs"><a href="#/cuotas" class="${tab === "cuotas" ? "on" : ""}">Cuotas</a><a href="#/cuotas?tab=saldos" class="${tab === "saldos" ? "on" : ""}">Saldos por operación</a></nav>`;
@@ -456,12 +475,11 @@
       // Agrupa por cliente: un mensaje por persona con todas sus cuotas de esta vista.
       const byC = new Map();
       for (const i of L._inst.filter(z => z.customer_phone && z.balance > 0.009)) { const k = i.customer_id; byC.set(k, [...(byC.get(k) || []), i]); }
-      const biz = L.meta.settings.business.name;
       const items = [...byC.values()].map(list => {
         const c = list[0]; const total = {};
         list.forEach(i => { total[i.currency] = (total[i.currency] || 0) + i.balance; });
         const det = list.map(i => `cuota ${i.number}/${i.count} (${money(i.balance, i.currency)}, ${i.status === "vencida" ? "venció" : "vence"} el ${date(i.due_date)})`).join("; ");
-        return { c, url: L.waUrl(c.customer_phone, `Hola ${c.customer_name.split(" ")[0]}, te recordamos desde ${biz}: ${det}. Total ${L.moneyMap(total)}. Cualquier consulta, escribinos. ¡Gracias!`), n: list.length, total };
+        return { c, url: L.waUrl(c.customer_phone, L.tpl("recordatorio_cuota", { nombre: L.first(c.customer_name), detalle: det, total: L.moneyMap(total) })), n: list.length, total };
       });
       L.modal({ title: `Recordatorios (${items.length} cliente/s)`, body: `<p class="muted small">Abrí cada enlace: WhatsApp se abre con el mensaje listo para enviar. No se envía nada automáticamente.</p>
         <ul class="docs">${items.map(it => `<li><a class="btn small wa" target="_blank" rel="noopener" href="${x(it.url)}" data-sent>Enviar</a> <b>${x(it.c.customer_name)}</b> · ${it.n} cuota(s) · ${L.moneyMap(it.total)}</li>`).join("")}</ul>`,

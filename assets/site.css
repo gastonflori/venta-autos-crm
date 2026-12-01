@@ -83,3 +83,5 @@ td.neg{color:#b91c1c}
 @media (max-width:640px){.hero-search{grid-template-columns:1fr}.top-in{flex-direction:column;align-items:flex-start;padding:8px 0}.top nav a{padding:6px 8px;font-size:.9rem}.feats{columns:1}.brand span{font-size:1rem}.hero{padding:34px 0}}
 .staff-link{margin-top:18px;font-size:.92rem;color:var(--mut)}.staff-link a{font-weight:700}
 .pager{display:flex;justify-content:center;align-items:center;gap:16px;margin:24px 0}.pager a{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 16px;font-weight:700;text-decoration:none}
+.row-btns{display:flex;gap:8px;flex-wrap:wrap}
+@media print{.top,.foot,.wa-float,.row-btns,.demo-banner,.skip{display:none!important}body{background:#fff}.pcard,.portal-total{break-inside:avoid;border-color:#999}}
