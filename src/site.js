@@ -376,6 +376,15 @@ ${latest.length ? `<div class="grid">${latest.map(v => card(v, s)).join("")}</di
       res.writeHead(200, { "Content-Type": "application/xml; charset=utf-8" });
       return res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map(u => `<url><loc>${e(base + u)}</loc></url>`).join("")}</urlset>`);
     }
+    // Código QR (SVG) que apunta a la ficha pública de una unidad. Solo rutas /autos/... para evitar abusos.
+    if (pathname === "/qr.svg") {
+      const path0 = String(url.searchParams.get("p") || "");
+      if (!/^\/autos\/[a-z0-9-]{1,120}$/.test(path0)) { res.writeHead(400); return res.end(); }
+      const qr = require("qrcode-generator")(0, "M");
+      qr.addData(baseUrl(req, s) + path0); qr.make();
+      res.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" });
+      return res.end(qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true }));
+    }
     if (pathname === "/favicon.ico") { res.writeHead(301, { Location: "/assets/favicon.png" }); return res.end(); }
     return send(res, 404, layout(req, s, { title: `Página no encontrada | ${s.business.name}`, description: "", noindex: true,
       body: `<section class="wrap block narrow"><h1>No encontramos esa página</h1><p>Puede que la unidad ya no esté publicada.</p><a class="btn" href="/autos">Ver autos disponibles</a></section>` }));

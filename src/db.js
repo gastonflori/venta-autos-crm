@@ -288,6 +288,17 @@ const migrations = [
         created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL);
       CREATE UNIQUE INDEX ux_test_drive_active ON test_drives(vehicle_id) WHERE status = 'en_curso';
     `
+  },
+  {
+    id: 6,
+    name: "arqueos_de_caja",
+    sql: `
+      CREATE TABLE cash_counts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL REFERENCES accounts(id),
+        counted_at TEXT NOT NULL, counted_amount REAL NOT NULL, system_balance REAL NOT NULL, difference REAL NOT NULL,
+        adjustment_movement_id INTEGER REFERENCES movements(id), notes TEXT,
+        user_id INTEGER REFERENCES users(id), created_at TEXT NOT NULL);
+    `
   }
 ];
 

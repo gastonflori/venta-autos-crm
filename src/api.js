@@ -649,7 +649,7 @@ module.exports = function register(app) {
     const id = Number(ctx.db.prepare(`INSERT INTO expenses (kind, vehicle_id, sale_id, provider_id, category, description, date, due_date, amount, currency, fx_rate, created_by, created_at, updated_at)
       VALUES (@kind, @vehicle_id, @sale_id, @provider_id, @category, @description, @date, @due_date, @amount, @currency, @fx_rate, @uid, @now, @now)`).run({ ...e, uid: ctx.user.id, now }).lastInsertRowid);
     audit(ctx, e.vehicle_id ? "vehicle" : "expense", e.vehicle_id || id, "expense", `Gasto ${e.category}: ${U.fmtMoney(e.amount, e.currency)}${e.description ? " — " + e.description : ""}`);
-    if (ctx.body.pay_now && ctx.can("cash.write")) payExpense(ctx, id, { amount: e.amount, date: e.date, method: ctx.body.method, account_id: ctx.body.account_id });
+    if (ctx.body.pay_now && ctx.can("cash.write")) payExpense(ctx, id, { amount: e.amount, date: e.date, method: ctx.body.method, account_id: ctx.body.account_id, force: ctx.body.force });
     return { id };
   }));
   r("PUT", "/api/expenses/:id", { perm: "expenses.write" }, ctx => {
@@ -681,6 +681,7 @@ module.exports = function register(app) {
     if (amount > bal + 0.009) throw U.bad(`El pago supera el saldo pendiente (${U.fmtMoney(bal, e.currency)})`);
     const account = b.account_id ? getOr404(ctx.db, "accounts", b.account_id, "Cuenta no encontrada") : null;
     if (account && account.currency !== e.currency) throw U.bad(`La cuenta ${account.name} es en ${account.currency} y el gasto en ${e.currency}`);
+    if (account && ctx.app.checkFunds) ctx.app.checkFunds(ctx, account.id, amount, b.force);
     const concept = `Pago: ${e.category}${e.description ? " — " + e.description : ""}`;
     const cat = { adquisicion: "Compra de unidades", costo_unidad: "Preparación de unidades", comision: "Comisiones", liquidacion_consignacion: "Liquidación consignación", gasto_operacion: "Gastos de operación", general: e.category }[e.kind];
     const mid = Number(ctx.db.prepare(`INSERT INTO movements (date, type, category, concept, amount, currency, method, account_id, provider_id, customer_id, vehicle_id, sale_id, expense_id, created_by, created_at)

@@ -109,7 +109,7 @@ function loadInner(ctx, before) {
   };
 
   // Gastos de preparación (y pago de algunos)
-  const exp = (vid, category, amount, provider, pay, extra = {}) => call("POST", "/api/expenses", { kind: "costo_unidad", vehicle_id: vid, category, amount, date: d(-5), provider_id: provider, currency: "ARS", pay_now: pay, method: "Transferencia", account_id: accARS, ...extra });
+  const exp = (vid, category, amount, provider, pay, extra = {}) => call("POST", "/api/expenses", { kind: "costo_unidad", vehicle_id: vid, category, amount, date: d(-5), provider_id: provider, currency: "ARS", pay_now: pay, method: "Transferencia", account_id: accARS, force: true, ...extra });
   exp(v.corolla, "Taller y mecánica", 380000, prov.taller, true, { description: "Service completo y pastillas de freno" });
   exp(v.corolla, "Lavado y estética", 95000, prov.lavadero, true, { description: "Pulido y limpieza de tapizados" });
   exp(v.onix, "Neumáticos", 420000, prov.taller, false, { description: "4 cubiertas nuevas", due_date: d(10) });
@@ -153,8 +153,8 @@ function loadInner(ctx, before) {
   void s1;
 
   // Movimientos generales
-  call("POST", "/api/movements", { date: d(-15), type: "egreso", category: "Alquiler", concept: "Alquiler del salón (DEMO)", amount: 900000, currency: "ARS", method: "Transferencia", account_id: accARS });
-  call("POST", "/api/movements", { date: d(-6), type: "egreso", category: "Publicidad", concept: "Campaña redes sociales (DEMO)", amount: 120000, currency: "ARS", method: "Tarjeta de crédito", account_id: accARS });
+  call("POST", "/api/movements", { force: true, date: d(-15), type: "egreso", category: "Alquiler", concept: "Alquiler del salón (DEMO)", amount: 900000, currency: "ARS", method: "Transferencia", account_id: accARS });
+  call("POST", "/api/movements", { force: true, date: d(-6), type: "egreso", category: "Publicidad", concept: "Campaña redes sociales (DEMO)", amount: 120000, currency: "ARS", method: "Tarjeta de crédito", account_id: accARS });
   call("POST", "/api/movements", { date: d(-30), type: "ingreso", category: "Aporte de socios", concept: "Aporte inicial de caja (DEMO)", amount: 5000, currency: "USD", method: "Efectivo", account_id: accUSD });
 
   // Tasación

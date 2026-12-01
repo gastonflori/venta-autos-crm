@@ -107,7 +107,11 @@ test("4. Inspección con observaciones, archivos y regla de verificación oficia
 
 test("5. Gastos de preparación y costo total", async () => {
   await ok("admin", "POST", "/api/expenses", { kind: "costo_unidad", vehicle_id: S.v, category: "Taller", amount: 300000, date: "2026-11-01", currency: "ARS" });
-  const e2 = await ok("admin", "POST", "/api/expenses", { kind: "costo_unidad", vehicle_id: S.v, category: "Lavado", amount: 50000, date: "2026-11-02", currency: "ARS", pay_now: true, account_id: S.acc, method: "Efectivo" });
+  // Pagar desde una caja vacía pide confirmación (saldo insuficiente); se confirma con force
+  const sinFondos = await req("admin", "POST", "/api/expenses", { kind: "costo_unidad", vehicle_id: S.v, category: "Lavado", amount: 50000, date: "2026-11-02", currency: "ARS", pay_now: true, account_id: S.acc, method: "Efectivo" });
+  assert.equal(sinFondos.status, 400); assert.ok(sinFondos.data.details.insufficient_funds);
+  assert.equal((await ok("admin", "GET", "/api/expenses?vehicle_id=" + S.v)).rows.length, 1, "el rechazo no deja el gasto a medias");
+  const e2 = await ok("admin", "POST", "/api/expenses", { kind: "costo_unidad", vehicle_id: S.v, category: "Lavado", amount: 50000, date: "2026-11-02", currency: "ARS", pay_now: true, account_id: S.acc, method: "Efectivo", force: true });
   assert.equal((await req("admin", "POST", "/api/expenses", { kind: "costo_unidad", vehicle_id: S.v, category: "X", amount: 100, currency: "USD", date: "2026-11-02" })).status, 400, "otra moneda exige tipo de cambio");
   await ok("admin", "POST", "/api/expenses", { kind: "costo_unidad", vehicle_id: S.v, category: "Repuesto", amount: 100, currency: "USD", fx_rate: 1000, date: "2026-11-02" });
   const v = await ok("admin", "GET", `/api/vehicles/${S.v}`);
@@ -428,4 +432,24 @@ test("Ciclo 10: VTV en la ficha pública y registro de pruebas de manejo", async
   assert.ok(after.tasks.some(t => /Revisar novedad/.test(t.title)), "se crea tarea por la novedad");
   assert.ok(after.test_drives[0].driver_doc === "33222111", "toma el DNI del cliente");
   assert.equal((await ok("admin", "GET", "/api/dashboard")).test_drives_out, 0);
+});
+
+test("Ciclo 11: QR de la ficha pública", async () => {
+  const r = await req("anon", "GET", "/qr.svg?p=" + encodeURIComponent("/autos/" + S.slug), null, true);
+  assert.equal(r.status, 200); assert.match(r.headers.get("content-type"), /svg/);
+  assert.match(await r.text(), /<svg/);
+  assert.equal((await req("anon", "GET", "/qr.svg?p=" + encodeURIComponent("https://malicioso.com"), null, true)).status, 400);
+});
+
+test("Ciclo 13: arqueo de caja", async () => {
+  const acc = (await ok("admin", "GET", "/api/accounts")).rows.find(a => a.id === S.acc);
+  const okCount = await ok("administrativo", "POST", `/api/accounts/${S.acc}/count`, { counted_amount: acc.balance });
+  assert.equal(okCount.difference, 0);
+  assert.equal((await req("administrativo", "POST", `/api/accounts/${S.acc}/count`, { counted_amount: acc.balance - 1500, adjust: true })).status, 400, "ajuste sin motivo");
+  const r = await ok("administrativo", "POST", `/api/accounts/${S.acc}/count`, { counted_amount: acc.balance - 1500, adjust: true, notes: "Faltante de cambio" });
+  assert.equal(r.difference, -1500); assert.ok(r.adjusted);
+  const after = (await ok("admin", "GET", "/api/accounts")).rows.find(a => a.id === S.acc);
+  assert.equal(after.balance, acc.balance - 1500, "el ajuste deja el saldo igual a lo contado");
+  assert.equal((await ok("admin", "GET", "/api/cash-counts")).rows.length, 2);
+  assert.equal((await req("vendedor", "POST", `/api/accounts/${S.acc}/count`, { counted_amount: 1 })).status, 403);
 });

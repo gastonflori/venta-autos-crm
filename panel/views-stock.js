@@ -99,6 +99,7 @@
     const st = L.meta.enums.vehicle_statuses;
     const chips = [["stock", "En stock"], ["ingresado,revision,preparacion", "En preparación"], ["listo", "Listos"], ["publicado", "Publicados"], ["reservado", "Reservados"], ["vendido", "Vendidos"], ["entregado", "Entregados"], ["retirado", "Retirados"]];
     const cur = q.status || (q.incomplete || q.stale || q.deleted || q.docs ? "" : "stock");
+    L._stock = d.rows;
     const costs = L.can("vehicles.costs");
     return `<div class="page">
       <div class="page-head"><h1>Stock de vehículos</h1><div class="actions">
@@ -120,11 +121,39 @@
         { l: "Días", cls: "r", f: v => `<span class="${v.days_in_stock >= L.meta.settings.commercial.stale_days && !["vendido", "entregado"].includes(v.status) ? "warn-t" : ""}">${v.days_in_stock ?? "—"}</span>` },
         { l: "Precio", cls: "r", f: v => money(v.list_price, v.currency) },
         ...(costs ? [{ l: "Costo total", cls: "r", f: v => money(v.economics.total_cost, v.currency) }, { l: "Margen est.", cls: "r", f: v => v.economics.estimated_margin === null ? "—" : `<span class="${v.economics.estimated_margin < 0 ? "neg" : ""}">${money(v.economics.estimated_margin, v.currency)}</span>` }] : []),
-        { l: "Ubicación", f: v => x(v.location || "—") }
+        { l: "Ubicación", f: v => x(v.location || "—") },
+        { l: "", cls: "act-col", f: v => `<button class="icon-btn" data-qa="${v.id}" aria-label="Acciones rápidas para ${x(v.code)}">⋯</button>` }
       ], { onRow: v => "#/vehiculo/" + v.id, empty: q.q ? "No hay unidades que coincidan con la búsqueda." : "Todavía no hay unidades en esta vista. <a href='#/ingreso'>Ingresá la primera</a>." })}
     </div>`;
   };
+  function quickActions(v) {
+    const st = L.meta.enums.vehicle_statuses;
+    const trans = (L.meta.enums.manual_transitions[v.status] || []);
+    const pub = ["publicado", "reservado"].includes(v.status);
+    const link = location.origin + "/autos/" + v.slug;
+    const text = `${v.brand} ${v.model} ${v.version || ""} ${v.year || ""} — ${v.km !== null ? L.num(v.km) + " km" : ""} — ${money(v.list_price, v.currency)}${pub ? "\n" + link : ""}`.replace(/ +/g, " ");
+    L.modal({ title: `${v.code} · ${v.brand} ${v.model}`, body: `<p>${L.vstatus(v.status)} ${money(v.list_price, v.currency)}</p>
+      <div class="quick">
+        <a class="qbtn" href="#/vehiculo/${v.id}" data-close>📄<span>Abrir ficha</span></a>
+        ${pub ? `<button class="qbtn" data-copy>🔗<span>Copiar enlace público</span></button>` : ""}
+        <a class="qbtn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(text)}">💬<span>Compartir por WhatsApp</span></a>
+        ${L.can("vehicles.write") ? `<a class="qbtn" href="#/vehiculo/${v.id}/fotos" data-close>📷<span>Fotos</span></a>` : ""}
+      </div>
+      ${L.can("vehicles.write") && trans.length && !v.deleted_at ? `<h4>Cambiar estado</h4><div class="actions">${trans.map(t => `<button class="btn small ${t === "publicado" ? "" : "ghost"}" data-to="${t}">${x(st[t])}</button>`).join("")}</div>` : ""}`,
+      onOpen: (mo, close) => {
+        $("[data-copy]", mo)?.addEventListener("click", () => (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(() => L.toast("Enlace copiado"), () => L.toast(link)));
+        $$("[data-to]", mo).forEach(b => b.addEventListener("click", async () => {
+          const to = b.dataset.to;
+          try { await L.post(`/api/vehicles/${v.id}/status`, { status: to }); close(); L.toast("Estado: " + st[to]); L.render(); }
+          catch (e) {
+            if (e.details?.can_force && await L.confirm(`${x(e.message)}<br><br>¿Publicar igual?`, { ok: "Publicar igual" })) { await L.post(`/api/vehicles/${v.id}/status`, { status: to, force: true }).then(() => { close(); L.toast("Publicado"); L.render(); }, L.fail); }
+            else if (!e.details?.can_force) L.fail(e);
+          }
+        }));
+      } });
+  }
   L.views.stock.after = (m, r) => {
+    $$("[data-qa]", m).forEach(b => b.addEventListener("click", ev => { ev.stopPropagation(); quickActions(L._stock.find(v => v.id === Number(b.dataset.qa))); }));
     let t; $("#sq", m).addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => L.setQuery({ q: e.target.value }), 350); });
     $("#so", m).addEventListener("change", e => L.setQuery({ origin: e.target.value }));
     $$("[data-st]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: b.dataset.st, incomplete: "", stale: "", deleted: "", docs: "" })));
@@ -574,14 +603,14 @@
       @page{size:A4;margin:12mm}body{font-family:Arial,sans-serif;margin:0;color:#111}.st{border:6px solid #d3202a;border-radius:18px;padding:28px;min-height:250mm;display:flex;flex-direction:column;gap:14px}
       .hd{display:flex;justify-content:space-between;align-items:center}.hd img{height:90px}h1{font-size:46px;margin:0;line-height:1.05}h2{font-size:26px;margin:0;color:#444;font-weight:400}
       .price{font-size:78px;font-weight:900;color:#d3202a;margin:6px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 24px;font-size:22px}.grid b{display:block;font-size:14px;color:#666;text-transform:uppercase}
-      .feats{font-size:18px;color:#333}.ft{margin-top:auto;border-top:2px solid #ddd;padding-top:12px;font-size:20px}.ft .u{font-size:22px;font-weight:700;word-break:break-all}
+      .feats{font-size:18px;color:#333}.ft{margin-top:auto;border-top:2px solid #ddd;padding-top:12px;font-size:20px}.qrrow{display:flex;gap:18px;align-items:center}.qr{width:150px;height:150px}.ft .u{font-size:22px;font-weight:700;word-break:break-all}
       @media print{button{display:none}}</style></head><body><div class="st">
       <div class="hd"><div><h1>${x(v.brand)} ${x(v.model)}</h1><h2>${x(v.version || "")}</h2></div><img src="${location.origin}${x(b.logo_url || "/assets/logo-web.png")}" alt=""></div>
       <div class="price">${x(price)}</div>
       <div class="grid">${[["Año", v.year], ["Kilómetros", v.km !== null ? L.num(v.km) : null], ["Combustible", v.fuel], ["Transmisión", v.transmission], ["Motor", v.engine], ["Color", v.color],
         ["VTV", v.vtv_until && v.vtv_until >= L.today() ? "Vigente hasta " + date(v.vtv_until) : null], ["Garantía", v.warranty_info]].filter(r => r[1]).map(r => `<div><b>${r[0]}</b>${x(r[1])}</div>`).join("")}</div>
       ${v.features.length ? `<div class="feats"><b>Equipamiento:</b> ${v.features.map(x).join(" · ")}</div>` : ""}
-      <div class="ft">Fotos y todos los datos en: <div class="u">${x(url)}</div>${b.whatsapp ? `WhatsApp: <b>${x(b.whatsapp)}</b> · ` : ""}${b.phone ? `Tel: ${x(b.phone)} · ` : ""}Código ${x(v.code)}</div>
+      <div class="ft"><div class="qrrow"><img class="qr" src="${location.origin}/qr.svg?p=${encodeURIComponent("/autos/" + v.slug)}" alt="QR"><div>Escaneá para ver fotos y todos los datos:<div class="u">${x(url)}</div></div></div>${b.whatsapp ? `WhatsApp: <b>${x(b.whatsapp)}</b> · ` : ""}${b.phone ? `Tel: ${x(b.phone)} · ` : ""}Código ${x(v.code)}</div>
       </div></body></html>`);
     w.document.close(); setTimeout(() => w.print(), 400);
   }

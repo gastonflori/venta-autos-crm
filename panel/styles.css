@@ -174,3 +174,5 @@ blockquote{margin:8px 0;padding:8px 12px;background:var(--bg);border-left:3px so
 .wrap-row{flex-wrap:wrap;justify-content:space-between;gap:10px}
 @media (max-width:900px){.modal-foot.inline{position:sticky;bottom:0;background:#fff;padding:10px 0;margin:0;z-index:3;box-shadow:0 -6px 12px rgba(0,0,0,.06)}
 #vform .form-actions{position:sticky;bottom:0;background:#fff;padding:10px 0;margin:0 -16px -16px;padding-left:16px;box-shadow:0 -6px 12px rgba(0,0,0,.06);z-index:3}}
+.act-col{width:44px;text-align:right}
+@media (max-width:640px){.tbl td.act-col{position:absolute;right:6px;top:6px;width:auto;padding:0}.tbl td.act-col::before{display:none}.tbl tr{position:relative}}

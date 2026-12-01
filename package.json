@@ -3,10 +3,15 @@
   "private": true,
   "version": "2.0.0",
   "description": "Lake Motors: gestión de agencia de autos + sitio público + portal de clientes",
-  "engines": { "node": ">=22.5.0" },
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/e2e.test.js",
     "backup": "node --disable-warning=ExperimentalWarning scripts/backup.js"
+  },
+  "dependencies": {
+    "qrcode-generator": "^1.4.4"
   }
 }

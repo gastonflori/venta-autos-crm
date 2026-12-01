@@ -24,6 +24,13 @@ module.exports = function register(app) {
     if (a.currency !== currency) throw U.bad(`La cuenta "${a.name}" es en ${a.currency} y el importe en ${currency}`);
     return a;
   }
+  // Aviso de saldo insuficiente: un egreso que deja la cuenta en negativo requiere confirmación explícita.
+  function checkFunds(ctx, accountId, amount, force) {
+    if (!accountId || force) return;
+    const a = accountsWithBalance(ctx.db).find(z => z.id === Number(accountId));
+    if (a && a.balance - amount < -0.009) throw Object.assign(U.bad(`La cuenta "${a.name}" tiene ${U.fmtMoney(a.balance, a.currency)} y el egreso es de ${U.fmtMoney(amount, a.currency)}: quedaría en negativo. Revisá si elegiste la cuenta correcta o si falta registrar un ingreso.`), { details: { can_force: true, insufficient_funds: true } });
+  }
+  app.checkFunds = checkFunds;
   function insertMovement(ctx, m) {
     const row = { date: m.date || U.todayAR(), type: m.type, category: m.category, concept: String(m.concept).slice(0, 200), amount: U.r2(m.amount), currency: m.currency,
       method: m.method || null, account_id: m.account_id || null, customer_id: m.customer_id || null, provider_id: m.provider_id || null, vehicle_id: m.vehicle_id || null,
@@ -89,6 +96,7 @@ module.exports = function register(app) {
     const outcome = res.deposit_amount > 0 ? U.oneOf(ctx.body.deposit_outcome, ["devuelta", "retenida"], { label: "Qué pasa con la seña" }) : "sin_sena";
     if (outcome === "devuelta") {
       const acc = accountFor(ctx.db, U.idOrNull(ctx.body.account_id), res.currency);
+      checkFunds(ctx, acc?.id, res.deposit_amount, ctx.body.force);
       insertMovement(ctx, { type: "egreso", category: "Devolución de seña", concept: `Devolución seña reserva #${res.id}`, amount: res.deposit_amount, currency: res.currency,
         method: U.str(ctx.body.method, { max: 40 }), account_id: acc?.id, customer_id: res.customer_id, vehicle_id: res.vehicle_id, reservation_id: res.id });
     }
@@ -528,6 +536,26 @@ module.exports = function register(app) {
     ctx.db.prepare("UPDATE accounts SET name = ?, type = ?, active = ? WHERE id = ?").run(U.str(ctx.body.name ?? a.name, { max: 60, required: true }), U.oneOf(ctx.body.type ?? a.type, ["caja", "banco", "billetera", "otro"]), ctx.body.active === undefined ? a.active : U.bool(ctx.body.active), a.id);
     return { ok: true };
   });
+  // Arqueo: se compara lo contado con el saldo del sistema; la diferencia queda registrada y puede ajustarse.
+  r("POST", "/api/accounts/:id/count", { perm: "cash.write" }, ctx => tx(ctx.db, () => {
+    const a = getOr404(ctx.db, "accounts", ctx.params.id, "Cuenta no encontrada");
+    const counted = U.num(ctx.body.counted_amount, { min: 0, required: true, label: "Importe contado" });
+    const system = accountsWithBalance(ctx.db).find(z => z.id === a.id).balance;
+    const diff = U.r2(counted - system);
+    const notes = U.str(ctx.body.notes, { max: 500, label: "Observaciones" });
+    if (Math.abs(diff) > 0.009 && ctx.body.adjust && !notes) throw U.bad("Para ajustar una diferencia indicá el motivo en observaciones");
+    let mid = null;
+    if (Math.abs(diff) > 0.009 && ctx.body.adjust) {
+      mid = insertMovement(ctx, { type: diff > 0 ? "ingreso" : "egreso", category: "Ajuste de arqueo", concept: `Ajuste de arqueo ${a.name}: ${notes}`, amount: Math.abs(diff), currency: a.currency, account_id: a.id });
+    }
+    const id = Number(ctx.db.prepare("INSERT INTO cash_counts (account_id, counted_at, counted_amount, system_balance, difference, adjustment_movement_id, notes, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(a.id, U.nowLocal(), counted, system, diff, mid, notes, ctx.user.id, U.nowIso()).lastInsertRowid);
+    audit(ctx, "account", a.id, "count", `Arqueo de ${a.name}: contado ${U.fmtMoney(counted, a.currency)}, sistema ${U.fmtMoney(system, a.currency)}, diferencia ${U.fmtMoney(diff, a.currency)}${mid ? " (ajustada)" : ""}`);
+    return { id, system_balance: system, difference: diff, adjusted: !!mid };
+  }));
+  r("GET", "/api/cash-counts", { perm: "cash.read" }, ctx => ({
+    rows: ctx.db.prepare("SELECT k.*, a.name AS account_name, a.currency, u.name AS user_name FROM cash_counts k JOIN accounts a ON a.id = k.account_id LEFT JOIN users u ON u.id = k.user_id ORDER BY k.id DESC LIMIT 100").all()
+  }));
   r("GET", "/api/movements", { perm: "cash.read" }, ctx => {
     const q = ctx.query; const w = ["1=1"]; const p = [];
     if (q.voided !== "1") w.push("m.voided_at IS NULL");
@@ -575,6 +603,7 @@ module.exports = function register(app) {
     }
     const currency = U.currency(b.currency);
     const acc = accountFor(ctx.db, U.idOrNull(b.account_id), currency);
+    if (b.type === "egreso") checkFunds(ctx, acc?.id, U.num(b.amount, { min: 0.01, required: true, label: "Importe" }), b.force);
     const id = insertMovement(ctx, { date: U.date(b.date, { required: true }), type: U.oneOf(b.type, ["ingreso", "egreso"], { label: "Tipo" }),
       category: U.str(b.category, { max: 60, required: true, label: "Categoría" }), concept: U.str(b.concept, { max: 200, required: true, label: "Concepto" }),
       amount: U.num(b.amount, { min: 0.01, required: true, label: "Importe" }), currency, method: U.str(b.method, { max: 40 }), account_id: acc?.id,
@@ -605,6 +634,7 @@ module.exports = function register(app) {
     if (from.id === to.id) throw U.bad("Elegí cuentas distintas");
     if (from.currency !== to.currency) throw U.bad("Las transferencias entre monedas distintas se registran como egreso e ingreso por separado (cambio de moneda)");
     const amount = U.num(b.amount, { min: 0.01, required: true, label: "Importe" });
+    checkFunds(ctx, from.id, amount, b.force);
     const g = crypto.randomBytes(8).toString("hex"); const date = U.date(b.date) || U.todayAR();
     insertMovement(ctx, { date, type: "egreso", category: "Transferencia interna", concept: `Transferencia a ${to.name}`, amount, currency: from.currency, account_id: from.id, transfer_group: g });
     insertMovement(ctx, { date, type: "ingreso", category: "Transferencia interna", concept: `Transferencia desde ${from.name}`, amount, currency: to.currency, account_id: to.id, transfer_group: g });

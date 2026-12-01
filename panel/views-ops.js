@@ -563,8 +563,11 @@
     }
     if (tab === "cuentas") {
       const d = await L.get("/api/accounts"); L._accs = d.rows;
+      const counts = await L.get("/api/cash-counts").catch(() => ({ rows: [] }));
       return `<div class="page">${head}${tabs}<div class="actions">${L.can("cash.write") ? `<button class="btn small" data-new-acc>+ Caja / cuenta</button>` : ""}</div>
-        ${L.table(d.rows, [{ l: "Cuenta", f: a => `<strong>${x(a.name)}</strong> ${a.active ? "" : L.badge("inactiva", "gray")}` }, { l: "Tipo", k: "type" }, { l: "Moneda", k: "currency" }, { l: "Saldo", cls: "r", f: a => `<b>${money(a.balance, a.currency)}</b>` }, { l: "Sin conciliar", cls: "r", f: a => a.unreconciled ? `<a href="#/caja?account_id=${a.id}&reconciled=0">${a.unreconciled}</a>` : "0" }, { l: "", f: a => L.can("cash.write") ? `<button class="link small" data-edit-acc="${a.id}">Editar</button>` : "" }], { empty: "Creá al menos una caja para registrar movimientos." })}
+        ${L.table(d.rows, [{ l: "Cuenta", f: a => `<strong>${x(a.name)}</strong> ${a.active ? "" : L.badge("inactiva", "gray")}` }, { l: "Tipo", k: "type" }, { l: "Moneda", k: "currency" }, { l: "Saldo", cls: "r", f: a => `<b>${money(a.balance, a.currency)}</b>` }, { l: "Sin conciliar", cls: "r", f: a => a.unreconciled ? `<a href="#/caja?account_id=${a.id}&reconciled=0">${a.unreconciled}</a>` : "0" }, { l: "", f: a => L.can("cash.write") ? `<button class="btn small ghost" data-arqueo="${a.id}">Arqueo</button> <button class="link small" data-edit-acc="${a.id}">Editar</button>` : "" }], { empty: "Creá al menos una caja para registrar movimientos." })}
+        <h3 class="sec">Historial de arqueos</h3>${L.table(counts.rows, [{ l: "Fecha", f: k => L.dt(k.counted_at) }, { l: "Cuenta", k: "account_name" }, { l: "Contado", cls: "r", f: k => money(k.counted_amount, k.currency) }, { l: "Sistema", cls: "r", f: k => money(k.system_balance, k.currency) },
+          { l: "Diferencia", cls: "r", f: k => `<b class="${Math.abs(k.difference) > 0.009 ? "neg" : "ok-t"}">${money(k.difference, k.currency)}</b>${k.adjustment_movement_id ? "<br><small>ajustada</small>" : ""}` }, { l: "Registró", f: k => x(k.user_name || "") }, { l: "Notas", f: k => `<small>${x(k.notes || "")}</small>` }], { empty: "Sin arqueos registrados." })}
         <p class="muted small">Conciliación básica: marcá cada movimiento como conciliado cuando lo verifiques contra el extracto bancario o el arqueo de caja.</p></div>`;
     }
     const q = r.q; const from = q.from || L.today(-30), to = q.to || L.today();
@@ -605,6 +608,14 @@
       ${a.id ? fld("active", "Activa", a.active, { type: "checkbox" }) : fld("currency", "Moneda", "ARS", { type: "select", empty: false, options: ["ARS", "USD"] }) + fld("opening_balance", "Saldo inicial", 0, { type: "number" })}</div>`,
       submit: async d => { if (a.id) await L.put("/api/accounts/" + a.id, d); else await L.post("/api/accounts", d); await L.reloadMeta(); L.toast("Cuenta guardada"); L.render(); } });
     $("[data-new-acc]", m)?.addEventListener("click", () => accForm());
+    $$("[data-arqueo]", m).forEach(b => b.addEventListener("click", () => {
+      const a = L._accs.find(z => z.id === Number(b.dataset.arqueo));
+      L.formModal({ title: `Arqueo de ${a.name}`, ok: "Registrar arqueo", fields: `<p>Saldo según el sistema: <b>${money(a.balance, a.currency)}</b></p>
+        ${fld("counted_amount", `Importe contado / según extracto (${a.currency})`, "", { type: "number", min: 0, required: true })}<p class="muted small" data-diff></p>
+        ${fld("adjust", "Si hay diferencia, registrar un movimiento de ajuste", false, { type: "checkbox" })}${fld("notes", "Observaciones / motivo de la diferencia", "", { full: true })}`,
+        onOpen: f => f.counted_amount.addEventListener("input", () => { const dif = Math.round((Number(f.counted_amount.value || 0) - a.balance) * 100) / 100; $("[data-diff]", f).innerHTML = f.counted_amount.value === "" ? "" : `Diferencia: <b class="${Math.abs(dif) > 0.009 ? "neg" : "ok-t"}">${money(dif, a.currency, true)}</b>`; }),
+        submit: async d => { const res = await L.post(`/api/accounts/${a.id}/count`, d); L.toast(Math.abs(res.difference) < 0.01 ? "Arqueo OK: sin diferencias" : `Arqueo registrado con diferencia de ${money(res.difference, a.currency, true)}${res.adjusted ? " (ajustada)" : ""}`, Math.abs(res.difference) < 0.01 ? "ok" : "err"); L.render(); } });
+    }));
     $$("[data-edit-acc]", m).forEach(b => b.addEventListener("click", () => accForm(L._accs.find(a => a.id === Number(b.dataset.editAcc)))));
   };
 })(window.L);

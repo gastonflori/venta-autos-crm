@@ -2,7 +2,7 @@
 
 Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar desde la "Próxima tarea".
 
-## Estado actual (último deploy: ciclo 10, verificar con list-deployments)
+## Estado actual (último deploy: ciclo 13, verificar con list-deployments)
 
 - **Producción:** https://venta-autos-crm-production.up.railway.app (sitio), `/panel` (panel interno) y `/mi-cuenta` (portal de clientes).
 - **Railway:** proyecto `ef1e4472-…`, servicio `venta-autos-crm` (`d919265e-…`), entorno production (`1c7a8a3e-…`) y volumen `/data` de 500 MB.
@@ -108,13 +108,21 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - **Bloqueo:** no se pudo incorporar una librería de QR descargada; el sistema de permisos bloqueó el agregado de código de terceros. La ficha muestra la dirección web en texto.
 - **Probado:** 25 pruebas E2E (nueva: VTV pública sin datos internos y ciclo completo de prueba de manejo con validaciones), prueba en celular de salida y regreso y en escritorio de la ficha de parabrisas, y regresión de las 37 pantallas sin errores.
 
+### Ciclos 11 a 13 (01/12/2026)
+- **QR en la ficha de parabrisas:** dependencia `qrcode-generator` (MIT) declarada en package.json, con `npm ci` en el Dockerfile. Ruta `/qr.svg?p=/autos/<slug>`, que solo acepta rutas de fichas para evitar abusos.
+- **Acciones rápidas en Stock (menú ⋯ por fila):** abrir ficha, fotos, copiar enlace público, compartir por WhatsApp y cambiar estado (con la confirmación de publicación incompleta). Probado en celular de 390 px.
+- **Arqueo de caja:** migración 6, tabla `cash_counts`. Botón "Arqueo" por cuenta: compara lo contado con el saldo del sistema y muestra la diferencia en vivo. Ajuste opcional con movimiento "Ajuste de arqueo", que exige motivo. Historial de arqueos. Solo usuarios con `cash.write`.
+- **Aviso de saldo insuficiente:** un egreso que dejaría una cuenta en negativo (pago de gasto o liquidación, egreso general, transferencia, devolución de seña) pide confirmación explícita. Lo descubrió la prueba del arqueo: la cuenta Banco demo había quedado en −16,7 M sin aviso.
+- **Bug corregido:** el atributo `data-count` del botón Arqueo chocaba con los contadores del menú lateral; se renombró a `data-arqueo`.
+- **Probado:** 27 pruebas E2E (nuevas: QR, arqueo y confirmación de fondos sin gastos a medias), prueba en navegador del arqueo y del aviso de fondos, y regresión de las 37 pantallas.
+
 ## Tareas priorizadas
 
-1. Código QR en la ficha de parabrisas: requiere aprobar el uso de una librería QR (por ejemplo `qrcode-generator`, MIT) o escribir un generador propio.
-2. Tabla de stock en celular: acciones rápidas (cambiar estado, compartir enlace) sin entrar a la ficha.
+1. Contrato/acuerdo de consignación imprimible con los datos cargados (sin cláusulas legales inventadas; texto de condiciones configurable).
+2. Chip "En preparación" de Stock: no se resalta cuando se llega con `status=preparacion` desde el tablero.
 3. Paginar `/api/vehicles` en el panel si el stock supera las 2.000 unidades.
 4. Integraciones que requieren credenciales (bloqueadas): WhatsApp Business API, SMTP, Mercado Libre, ARCA y respaldo del volumen de Railway (plan Pro).
 
 ## Próxima tarea exacta
 
-Ciclo 11, tarea 2: acciones rápidas en la tabla de stock desde el celular (menú por fila con cambiar estado, copiar enlace público, WhatsApp con el texto de la unidad), con prueba en un viewport de 390 px.
+Ciclo 14: acuerdo de consignación imprimible desde la ficha de una unidad en consignación (datos del consignante, unidad, precio pretendido, comisión, vencimiento y condiciones cargadas), más una plantilla de condiciones configurable en Configuración → Mensajes o Listas.
