@@ -12,6 +12,7 @@
       <label class="fld full">Email<input type="email" name="email" required autocomplete="username"></label>
       <label class="fld full">Contraseña<input type="password" name="password" required autocomplete="current-password"></label>
       <p class="form-err" role="alert"></p><button class="btn block" type="submit">Ingresar</button>
+      <p class="muted small">Acceso para el personal de la agencia. ¿Sos cliente? <a href="/mi-cuenta">Entrá a Mi cuenta</a>.</p>
       <a class="muted small" href="/">← Ir al sitio público</a></form></div><div id="toasts"></div>`;
     const f = $(".login-card");
     f.addEventListener("submit", async e => {

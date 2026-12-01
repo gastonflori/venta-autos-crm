@@ -313,7 +313,8 @@ ${latest.length ? `<div class="grid">${latest.map(v => card(v, s)).join("")}</di
         <label>Email<input type="email" name="email" required autocomplete="email"></label>
         <label>Contraseña<input type="password" name="password" required autocomplete="current-password"></label>
         <p class="form-msg" role="status" aria-live="polite"></p><button class="btn" type="submit">Ingresar</button></form>
-      <p class="note">¿Todavía no tenés acceso? Pedíselo a tu vendedor: te va a enviar un enlace para activar tu cuenta. Para ver los autos no necesitás ingresar: <a href="/autos">ver catálogo</a>.</p></section>`;
+      <p class="note">¿Todavía no tenés acceso? Pedíselo a tu vendedor: te va a enviar un enlace para activar tu cuenta. Para ver los autos no necesitás ingresar: <a href="/autos">ver catálogo</a>.</p>
+      <p class="staff-link">¿Sos parte del equipo de ${e(s.business.name)}? <a href="/panel">Ingresá al panel interno →</a></p></section>`;
     } else {
       const a = app.portalAccount(db, c.id);
       const st = { pagada: "Pagada", parcial: "Pago parcial", pendiente: "Pendiente", vencida: "Vencida" };

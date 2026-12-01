@@ -32,6 +32,22 @@ function createApp({ dataDir = DATA_DIR, quiet = false } = {}) {
     log(`[auth] Usuario administrador inicial creado: ${email}`);
   }
 
+  // Recuperación de acceso sin email: con ADMIN_PASSWORD_RESET=1 en Railway se restablece el usuario
+  // BOOTSTRAP_ADMIN_EMAIL con BOOTSTRAP_ADMIN_PASSWORD (una sola vez por cada combinación). No se imprime la clave.
+  if (process.env.ADMIN_PASSWORD_RESET === "1" && process.env.BOOTSTRAP_ADMIN_EMAIL && process.env.BOOTSTRAP_ADMIN_PASSWORD) {
+    const email = process.env.BOOTSTRAP_ADMIN_EMAIL.trim().toLowerCase();
+    const marker = require("crypto").createHash("sha256").update(email + "\n" + process.env.BOOTSTRAP_ADMIN_PASSWORD).digest("hex");
+    db.exec("CREATE TABLE IF NOT EXISTS admin_resets (marker TEXT PRIMARY KEY, at TEXT NOT NULL)");
+    if (!db.prepare("SELECT 1 FROM admin_resets WHERE marker = ?").get(marker)) {
+      const u = db.prepare("SELECT id FROM users WHERE email = ? COLLATE NOCASE").get(email);
+      if (u) db.prepare("UPDATE users SET password_hash = ?, role = 'admin', active = 1, must_change_password = 1 WHERE id = ?").run(U.hashPassword(process.env.BOOTSTRAP_ADMIN_PASSWORD), u.id);
+      else db.prepare("INSERT INTO users (name, email, password_hash, role, active, must_change_password, created_at) VALUES (?, ?, ?, 'admin', 1, 1, ?)").run(process.env.BOOTSTRAP_ADMIN_NAME || "Administrador", email, U.hashPassword(process.env.BOOTSTRAP_ADMIN_PASSWORD), U.nowIso());
+      db.prepare("INSERT INTO admin_resets (marker, at) VALUES (?, ?)").run(marker, U.nowIso());
+      db.prepare("INSERT INTO audit_log (at, user_name, entity, action, summary) VALUES (?, 'Sistema', 'user', 'reset', ?)").run(U.nowIso(), `Acceso de administrador restablecido para ${email} (variable ADMIN_PASSWORD_RESET)`);
+      log(`[auth] Acceso de administrador restablecido para ${email}. Quitá ADMIN_PASSWORD_RESET cuando ingreses.`);
+    }
+  }
+
   const app = { db, dataDir, uploadDir, routes: [], log };
   app.route = (method, pattern, opts, handler) => {
     if (typeof opts === "function") { handler = opts; opts = {}; }
