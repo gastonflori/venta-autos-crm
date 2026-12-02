@@ -26,6 +26,8 @@
   if (ft) ft.addEventListener("click", function () { var f = ft.closest(".filters"); f.classList.toggle("open"); ft.setAttribute("aria-expanded", f.classList.contains("open")); });
   var marca = document.querySelector('.filters select[name="marca"]');
   if (marca) marca.addEventListener("change", function () { var m = document.querySelector('.filters select[name="modelo"]'); if (m) m.value = ""; marca.form.submit(); });
+  var orden = document.querySelector('.filters select[name="orden"]');
+  if (orden) orden.addEventListener("change", function () { orden.form.submit(); });
   // Compartir
   document.querySelectorAll("[data-share]").forEach(function (b) {
     b.addEventListener("click", function () {

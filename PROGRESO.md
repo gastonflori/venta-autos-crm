@@ -2,7 +2,7 @@
 
 Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar desde la "Próxima tarea".
 
-## Estado actual (código hasta ciclo 52; verificar último deploy con Railway)
+## Estado actual (código hasta ciclo 53; verificar último deploy con Railway)
 
 - **Producción:** https://venta-autos-crm-production.up.railway.app (sitio), `/panel` (panel interno) y `/mi-cuenta` (portal de clientes).
 - **Railway:** proyecto `ef1e4472-…`, servicio `venta-autos-crm` (`d919265e-…`), entorno production (`1c7a8a3e-…`) y volumen `/data` de 500 MB.
@@ -35,6 +35,13 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - 18 pruebas E2E (`test/e2e.test.js`).
 
 ## Registro de ciclos
+
+### Ciclo 53 (02/12/2026): investigación y experiencia pública
+- Investigación comparativa documentada en `INVESTIGACION_CRM.md`: DealerCenter, Cars.com, Autotrader, Kavak, Autocosmos y Mercado Libre; prioridades de calidad editorial, seguimiento y medición sin inventar garantías ni financiación.
+- Portada renovada con imagen de una unidad publicada cuando tiene foto pública; si no hay fotos, composición gráfica con el nombre configurado. Búsqueda, catálogo y tasación más visibles.
+- Tarjetas, ficha, filtros, encabezado y navegación móvil con presentación más clara. Los filtros activos se pueden retirar uno por uno conservando los otros, y el orden responde al cambio del selector.
+- Prueba E2E de portada, enlace a ficha, filtros conservados y nuevo CSS; benchmark de catálogo sintético. Revisar visualmente en navegador real antes del cierre del despliegue.
+
 
 ### Ciclo 1 (01/12/2026): acceso
 - **Problema:** Gastón intentó entrar con su usuario del personal en "Mi cuenta", que es el portal de clientes.

@@ -83,6 +83,7 @@ ${noindex ? '<meta name="robots" content="noindex">' : ""}
 <meta name="theme-color" content="#0b0b0d">
 <link rel="icon" href="/assets/favicon.png">
 <link rel="stylesheet" href="/assets/site.css?v=${app.assetVersion}">
+<link rel="stylesheet" href="/assets/site-premium.css?v=${app.assetVersion}">
 ${jsonld ? `<script type="application/ld+json">${JSON.stringify(jsonld).replace(/</g, "\\u003c")}</script>` : ""}
 </head>
 <body>
@@ -139,8 +140,11 @@ ${wa ? `<a class="wa-float" href="${e(wa)}" target="_blank" rel="noopener" aria-
     const latest = all.filter(v => v.status === "publicado").sort((a, b) => (b.published_at || "").localeCompare(a.published_at || "")).slice(0, 6);
     const brands = [...new Set(all.map(v => v.brand))].sort();
     const b = s.business;
+    const cover = featured.find(v => v.photos.length) || latest.find(v => v.photos.length);
     const body = `
-<section class="hero"><div class="wrap">
+<section class="hero"><div class="wrap hero-layout">
+  <div class="hero-copy">
+  <span class="eyebrow">${e(b.name)}${b.city ? ` · ${e(b.city)}` : ""}</span>
   <h1>${e(s.site.hero_title)}</h1>
   <p>${e(s.site.hero_subtitle)}</p>
   <form class="hero-search" action="/autos" method="get" role="search">
@@ -150,15 +154,18 @@ ${wa ? `<a class="wa-float" href="${e(wa)}" target="_blank" rel="noopener" aria-
     <select id="hb" name="marca"><option value="">Todas las marcas</option>${brands.map(x => `<option>${e(x)}</option>`).join("")}</select>
     <button type="submit">Buscar autos</button>
   </form>
-  <p class="hero-count">${all.length} unidad${all.length === 1 ? "" : "es"} disponible${all.length === 1 ? "" : "s"}</p>
+  <div class="hero-links"><a href="/autos">Explorar el catálogo <span aria-hidden="true">↗</span></a>${s.site.show_tradein !== false ? '<a href="/vende-tu-auto">Quiero vender mi auto <span aria-hidden="true">↗</span></a>' : ""}</div>
+  <p class="hero-count">${all.length} unidad${all.length === 1 ? "" : "es"} publicada${all.length === 1 ? "" : "s"} en el catálogo</p>
+  </div>
+  ${cover ? `<a class="hero-vehicle" href="/autos/${e(cover.slug)}" aria-label="Ver ${e(cover.title)}"><img src="${e(cover.photos[0].url)}" alt="${e(cover.title)}" width="720" height="480"><span class="hero-vehicle-caption"><span>${e(cover.brand)} ${e(cover.model)} <small>${e(cover.year || "")}</small></span><strong>${e(priceText(cover, s))} ↗</strong></span></a>` : `<div class="hero-graphic" aria-hidden="true"><span>${e(b.name)}</span><i></i></div>`}
 </div></section>
 ${featured.length ? `<section class="wrap block"><div class="block-head"><h2>Destacados</h2><a href="/autos">Ver todos</a></div><div class="grid">${featured.map(v => card(v, s)).join("")}</div></section>` : ""}
 <section class="wrap block"><div class="block-head"><h2>Últimos ingresos</h2><a href="/autos?orden=recientes">Ver todos</a></div>
 ${latest.length ? `<div class="grid">${latest.map(v => card(v, s)).join("")}</div>` : `<p class="empty">Pronto vas a encontrar nuestras unidades publicadas acá. Mientras tanto, <a href="/contacto">escribinos</a>.</p>`}</section>
 <section class="why"><div class="wrap why-grid">
-  <div><h3>Unidades revisadas</h3><p>Cada auto pasa por una revisión interna antes de publicarse.</p></div>
-  <div><h3>Fotos reales</h3><p>Publicamos fotos de la unidad que vas a ver en el salón.</p></div>
-  <div><h3>Tomamos tu usado</h3><p>Consultanos por formas de pago y toma de tu usado.${s.site.show_tradein !== false ? ` <a href="/vende-tu-auto">Pedí la tasación online</a>.` : ""}</p></div>
+  <div><span class="why-number">01 / STOCK</span><h3>Información para decidir</h3><p>Compará características, fotos y precios de las unidades publicadas.</p></div>
+  <div><span class="why-number">02 / CONTACTO</span><h3>Consultá por cada auto</h3><p>Tu mensaje queda asociado a la unidad para que podamos responderte con contexto.</p></div>
+  <div><span class="why-number">03 / TU USADO</span><h3>También podés vender</h3><p>Envianos los datos de tu auto para solicitar una tasación.${s.site.show_tradein !== false ? ` <a href="/vende-tu-auto">Empezar ahora</a>.` : ""}</p></div>
 </div></section>
 <section class="wrap block about-short"><h2>Sobre ${e(b.name)}</h2><p>${e(b.about)}</p><a class="btn ghost" href="/contacto">Contactanos</a></section>`;
     return layout(req, s, { title: `${b.name} | Autos usados y 0 km${b.city ? " en " + b.city : ""}`, description: `${b.name}: ${s.site.hero_subtitle} ${all.length} unidades disponibles.`, body, canonical: "/",
@@ -200,6 +207,8 @@ ${latest.length ? `<div class="grid">${latest.map(v => card(v, s)).join("")}</di
     const inp = (name, label, ph) => `<label>${label}<input name="${name}" inputmode="numeric" value="${e(q[name] || "")}" placeholder="${ph}"></label>`;
     const FILTER_KEYS = ["q", "marca", "modelo", "combustible", "transmision", "carroceria", "moneda", "rebajados", "anio_min", "anio_max", "km_max", "precio_min", "precio_max"];
     const active = FILTER_KEYS.filter(k => q[k]).length;
+    const filterLabels = { q: "Búsqueda", marca: "Marca", modelo: "Modelo", combustible: "Combustible", transmision: "Transmisión", carroceria: "Carrocería", moneda: "Moneda", rebajados: "Bajó de precio", anio_min: "Año desde", anio_max: "Año hasta", km_max: "Km hasta", precio_min: "Precio desde", precio_max: "Precio hasta" };
+    const clearFilter = key => { const p = new URLSearchParams(Object.fromEntries(Object.entries(q).filter(([k]) => (FILTER_KEYS.includes(k) || k === "orden") && k !== key && !(key === "marca" && k === "modelo")))); const t = p.toString(); return "/autos" + (t ? "?" + t : ""); };
     const PER = 24; const total = rows.length; const pages = Math.max(1, Math.ceil(total / PER));
     const page = Math.min(pages, Math.max(1, parseInt(q.pagina, 10) || 1));
     const pageRows = rows.slice((page - 1) * PER, page * PER);
@@ -230,7 +239,9 @@ ${latest.length ? `<div class="grid">${latest.map(v => card(v, s)).join("")}</di
         <button type="submit" class="btn">Aplicar</button>
       </div>
     </form>
-    <div>${total ? `<div class="grid">${pageRows.map(v => card(v, s)).join("")}</div>${pager}` : `<div class="empty"><p>No encontramos autos con esos filtros.</p><a class="btn" href="/autos">Ver todos los autos</a></div>`}</div>
+    <div class="catalog-results">
+      ${active ? `<div class="active-filters" aria-label="Filtros aplicados">${FILTER_KEYS.filter(k => q[k]).map(k => `<a href="${e(clearFilter(k))}" aria-label="Quitar ${e(filterLabels[k])}: ${e(q[k] === "1" && k === "rebajados" ? "sí" : q[k])}">${e(filterLabels[k])}: ${e(q[k] === "1" && k === "rebajados" ? "sí" : q[k])} <span aria-hidden="true">×</span></a>`).join("")}</div>` : ""}
+      ${total ? `<div class="grid">${pageRows.map(v => card(v, s)).join("")}</div>${pager}` : `<div class="empty"><p>No encontramos autos con esos filtros.</p><a class="btn" href="/autos">Ver todos los autos</a></div>`}</div>
   </div>
 </section>`;
     if (brandCtx) {

@@ -135,6 +135,13 @@ test("6-7. Publicar, ver en el sitio y filtrar el catálogo", async () => {
   assert.ok(html.includes(`/autos/${S.slug}`));
   html = await (await req("anon", "GET", "/autos?marca=Toyota&precio_max=20000000", null, true)).text();
   assert.ok(html.includes(`/autos/${S.slug}`));
+  assert.ok(html.includes('aria-label="Filtros aplicados"'));
+  assert.ok(html.includes('href="/autos?precio_max=20000000"'), "quitar la marca conserva el precio");
+  assert.ok(html.includes('href="/autos?marca=Toyota"'), "quitar el precio conserva la marca");
+  const home = await (await req("anon", "GET", "/", null, true)).text();
+  assert.ok(home.includes('class="hero-vehicle"') && home.includes(`/autos/${S.slug}`), "la portada enlaza a una unidad publicada con foto");
+  assert.ok(home.includes('site-premium.css'), "la presentación pública carga en todas las páginas");
+  assert.equal((await req("anon", "GET", "/assets/site-premium.css", null, true)).status, 200);
   html = await (await req("anon", "GET", "/autos?marca=Ford", null, true)).text();
   assert.ok(!html.includes(`/autos/${S.slug}`) && html.includes("No encontramos"));
   html = await (await req("anon", "GET", "/autos?km_max=1000", null, true)).text();
