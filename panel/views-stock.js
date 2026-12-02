@@ -49,6 +49,12 @@
       <div class="page-head"><div><h1>Hola, ${x(L.user.name.split(" ")[0])}</h1><p class="muted">${new Date().toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" })}</p></div>
         <div class="seg" role="group" aria-label="Período">${[["mes", "Este mes"], ["30d", "Últimos 30 días"], ["anio", "Este año"]].map(([k, l]) => `<button class="${per === k ? "on" : ""}" data-p="${k}">${l}</button>`).join("")}</div></div>
       ${d.alerts.length ? `<div class="alerts">${d.alerts.map(a => `<a class="alert-item ${a.level}" href="${a.link}"><span class="dot"></span>${x(a.text)}<span class="go">Ver →</span></a>`).join("")}</div>` : `<div class="alert ok">Todo al día: no hay alertas pendientes.</div>`}
+      ${d.me ? `<h2 class="sec">Mi rendimiento <small class="muted">en el período</small></h2><div class="kpis">
+        ${kpi("Consultas asignadas", d.me.leads, "#/consultas?assigned=me", `${d.me.answered} respondidas`)}
+        ${kpi(`Respondidas en menos de ${d.me.response_hours} h`, d.me.on_time_pct === null ? "—" : d.me.on_time_pct + "%", "#/consultas?unanswered=1", "", d.me.on_time_pct !== null && d.me.on_time_pct < 70 ? "warn" : "")}
+        ${kpi("Mis ventas", d.me.sales, "#/operaciones?tab=ventas", Object.entries(d.me.sales_by_currency).map(([k, v]) => money(v, k)).join(" · ") || "Sin ventas")}
+        ${kpi("Comisiones a cobrar", L.moneyMap(d.me.commissions_pending, "$ 0"), "#/operaciones?tab=ventas", "Según lo registrado en cuentas por pagar")}
+      </div>` : ""}
       <h2 class="sec">Stock</h2>
       <div class="kpis">
         ${kpi("En preparación", (c.ingresado + c.revision + c.preparacion), "#/stock?status=ingresado,revision,preparacion", `${c.ingresado} ingresadas · ${c.revision} en revisión`)}
@@ -82,40 +88,73 @@
         ${kpi("Tareas pendientes", d.tasks.open, "#/agenda", `${d.tasks.overdue} vencidas · ${d.tasks.today} hoy`, d.tasks.overdue ? "warn" : "")}
       </div>
       <div class="cols2">
-        <div class="card"><div class="card-head"><h3>Agenda próxima</h3><a href="#/agenda">Ver agenda</a></div>
-          ${d.agenda.length ? `<ul class="list">${d.agenda.map(t => `<li><span class="when ${t.due_at < L.today() ? "late" : ""}">${L.dt(t.due_at)}</span> ${x(t.title)} <small class="muted">${x([t.vehicle_code, t.customer_name].filter(Boolean).join(" · "))}</small></li>`).join("")}</ul>` : `<p class="muted">Nada agendado para hoy y mañana.</p>`}</div>
+        <div class="card"><div class="card-head"><h3>Próximos 7 días</h3><a href="#/agenda">Ver agenda</a></div>${weekList(d.week || [])}</div>
         <div class="card"><div class="card-head"><h3>Actividad reciente</h3>${L.can("audit.read") ? `<a href="#/actividad">Ver todo</a>` : ""}</div>
           <ul class="list">${d.recent.map(a => `<li><small class="muted">${L.ago(a.at)} · ${x(a.user_name || "")}</small><br>${x(a.summary)}</li>`).join("") || "<li class='muted'>Sin actividad.</li>"}</ul></div>
       </div>
       ${fin && d.accounts?.length ? `<div class="card"><div class="card-head"><h3>Saldos de caja</h3><a href="#/caja">Ir a caja</a></div><div class="acc-row">${d.accounts.map(a => `<div><small>${x(a.name)}</small><strong>${money(a.balance, a.currency)}</strong></div>`).join("")}</div></div>` : ""}
     </div>`;
   };
+  const WK = { tarea: ["✅", "Tarea"], entrega: ["🔑", "Entrega"], reserva: ["📌", "Reserva"], cuota: ["💵", "Cuota"], vtv: ["🧾", "VTV"], consignacion: ["🤝", "Consignación"] };
+  function weekList(items) {
+    if (!items.length) return `<p class="muted">Nada programado ni por vencer en los próximos 7 días.</p>`;
+    const today = L.today(); const tom = new Date(Date.now() - 3 * 3600000 + 86400000).toISOString().slice(0, 10);
+    const label = dt => dt < today ? "Atrasado" : dt === today ? "Hoy" : dt === tom ? "Mañana" : new Date(dt + "T12:00:00").toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "numeric" });
+    const groups = []; for (const it of items) { const k = it.date < today ? "0" : it.date; let g = groups.find(z => z.k === k); if (!g) groups.push(g = { k, label: label(it.date), items: [] }); g.items.push(it); }
+    return groups.map(g => `<h4 class="wk-day ${g.k === "0" ? "neg" : ""}">${x(g.label)}</h4><ul class="list wk">${g.items.map(it => `<li><a href="${x(it.link)}"><span class="wk-ic" title="${x(WK[it.kind]?.[1] || "")}">${WK[it.kind]?.[0] || "•"}</span>${it.time ? `<b>${x(it.time)}</b> ` : ""}${x(it.text)}${it.late && g.k !== "0" ? ` <span class="neg">(atrasado)</span>` : ""}${it.detail ? `<br><small class="muted">${x(it.detail)}</small>` : ""}</a></li>`).join("")}</ul>`).join("");
+  }
   L.views.inicio.after = m => $$("[data-p]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ p: b.dataset.p })));
+
+  // ---------- Tablero de preparación (del ingreso a "listo para publicar") ----------
+  const RECON_COLS = [["ingresado", "Ingresadas"], ["revision", "En revisión"], ["preparacion", "En preparación"], ["listo", "Listas para publicar"]];
+  const RECON_NEXT = { ingresado: "revision", revision: "preparacion", preparacion: "listo", listo: "publicado" };
+  L.views.preparacion = async () => {
+    const d = await L.get("/api/recon"); L._recon = d.rows; const lim = 7;
+    const card = v => `<div class="rc-card ${v.days_in_status > lim ? "late" : ""}"><a href="#/vehiculo/${v.id}"><b>${x(v.code)}</b> ${x(v.title)} ${v.year || ""}</a>
+      <small class="muted">${x(v.plate || "s/dominio")}${v.location ? " · " + x(v.location) : ""}</small>
+      <div class="rc-meta"><span class="${v.days_in_status > lim ? "neg" : ""}" title="Días en este estado">⏱ ${v.days_in_status} d</span>${v.days_in_stock !== null ? `<span title="Días desde el ingreso">📅 ${v.days_in_stock} d</span>` : ""}
+        <span title="Tareas abiertas">✅ ${v.open_tasks}${v.late_tasks ? ` <b class="neg">(${v.late_tasks} atrasada${v.late_tasks > 1 ? "s" : ""})</b>` : ""}</span><span title="Fotos públicas">📷 ${v.public_photos}</span>
+        ${v.inspection ? `<span>🔎 ${x({ pendiente: "Insp. pendiente", aprobado: "Insp. aprobada", con_observaciones: "Insp. con obs.", rechazado: "Insp. rechazada" }[v.inspection] || v.inspection)}</span>` : `<span class="warn-t">🔎 Sin inspección</span>`}
+        ${v.prep_costs !== undefined && v.prep_costs ? `<span>💲 ${money(v.prep_costs, v.currency)}</span>` : ""}</div>
+      ${v.status === "listo" && v.issues.length ? `<small class="warn-t">Falta: ${x(v.issues.join(" · "))}</small>` : ""}
+      ${L.can("vehicles.status") || L.can("vehicles.write") ? `<button class="btn small ${v.status === "listo" ? "" : "ghost"}" data-rc-next="${v.id}">${v.status === "listo" ? "Publicar" : "Pasar a " + x(L.meta.enums.vehicle_statuses[RECON_NEXT[v.status]])} →</button>` : ""}</div>`;
+    return `<div class="page wide"><div class="page-head"><div><a class="back" href="#/stock">← Stock</a><h1>Tablero de preparación</h1>
+      <p class="muted">${d.rows.length} unidad(es) todavía no publicadas${d.avg_days_to_publish !== null ? ` · promedio del ingreso a la publicación: <b>${d.avg_days_to_publish} días</b> (últimos 90 días, ${d.published_last_90} unidades)` : ""}. En rojo: más de ${lim} días en el mismo estado.</p></div></div>
+      <div class="recon">${RECON_COLS.map(([k, l]) => { const list = d.rows.filter(v => v.status === k); return `<section class="rc-col"><h3>${l} <small>${list.length}</small></h3>${list.map(card).join("") || `<p class="muted small">Sin unidades.</p>`}</section>`; }).join("")}</div></div>`;
+  };
+  L.views.preparacion.after = m => $$("[data-rc-next]", m).forEach(b => b.addEventListener("click", async () => {
+    const v = L._recon.find(z => z.id === Number(b.dataset.rcNext)); const to = RECON_NEXT[v.status];
+    try { await L.post(`/api/vehicles/${v.id}/status`, { status: to }); L.toast(`${v.code}: ${L.meta.enums.vehicle_statuses[to]}`); L.render(); }
+    catch (e) {
+      if (e.details?.can_force && await L.confirm(`${x(e.message)}<br><br>¿Publicar igual?`, { ok: "Publicar igual" })) { await L.post(`/api/vehicles/${v.id}/status`, { status: to, force: true }).then(() => { L.toast("Publicado"); L.render(); }, L.fail); }
+      else if (!e.details?.can_force) L.fail(e);
+    }
+  }));
 
   // ---------- Stock ----------
   L.views.stock = async r => {
     const q = r.q;
-    const d = await L.get("/api/vehicles" + L.qs({ status: q.status || (q.incomplete || q.stale || q.deleted || q.docs ? "" : "stock"), q: q.q, origin: q.origin, incomplete: q.incomplete, stale: q.stale, deleted: q.deleted, docs: q.docs }));
+    const d = await L.get("/api/vehicles" + L.qs({ status: q.status || (q.incomplete || q.stale || q.deleted || q.docs || q.cold ? "" : "stock"), q: q.q, origin: q.origin, incomplete: q.incomplete, stale: q.stale, deleted: q.deleted, docs: q.docs, cold: q.cold }));
     const st = L.meta.enums.vehicle_statuses;
     const chips = [["stock", "En stock"], ["ingresado,revision,preparacion", "En preparación"], ["listo", "Listos"], ["publicado", "Publicados"], ["reservado", "Reservados"], ["vendido", "Vendidos"], ["entregado", "Entregados"], ["retirado", "Retirados"]];
-    const cur = q.status || (q.incomplete || q.stale || q.deleted || q.docs ? "" : "stock");
+    const cur = q.status || (q.incomplete || q.stale || q.deleted || q.docs || q.cold ? "" : "stock");
     L._stock = d.rows;
     const costs = L.can("vehicles.costs");
     return `<div class="page">
       <div class="page-head"><h1>Stock de vehículos</h1><div class="actions">
         ${L.can("vehicles.write") ? `<a class="btn" href="#/ingreso">+ Ingresar unidad</a><button class="btn ghost" data-import>Importar CSV</button>` : ""}
-        <a class="btn ghost" href="/api/vehicles/export" download>Exportar CSV</a></div></div>
+        <a class="btn ghost" href="/api/vehicles/export" download>Exportar CSV</a><a class="btn ghost" href="#/preparacion">Tablero de preparación</a></div></div>
       <div class="filters-bar">
         <input type="search" id="sq" placeholder="Marca, modelo, dominio, VIN, código o consignante" value="${x(q.q || "")}" aria-label="Buscar en stock">
         <select id="so" aria-label="Origen"><option value="">Todos los orígenes</option>${Object.entries(L.meta.enums.origins).map(([k, l]) => `<option value="${k}" ${q.origin === k ? "selected" : ""}>${l}</option>`).join("")}</select>
       </div>
       <div class="chips">${chips.map(([k, l]) => `<button class="chip ${cur === k || (k.includes(",") && k.split(",").includes(cur)) ? "on" : ""}" data-st="${k}">${l}</button>`).join("")}
-        <button class="chip ${q.incomplete ? "on" : ""}" data-flag="incomplete">Publicación incompleta</button><button class="chip ${q.stale ? "on" : ""}" data-flag="stale">Baja rotación</button><button class="chip ${q.docs ? "on" : ""}" data-flag="docs">Documentación / VTV</button>
+        <button class="chip ${q.incomplete ? "on" : ""}" data-flag="incomplete">Publicación incompleta</button><button class="chip ${q.stale ? "on" : ""}" data-flag="stale">Baja rotación</button><button class="chip ${q.cold ? "on" : ""}" data-flag="cold" title="Publicadas hace 15 días o más sin consultas recientes">Sin consultas (15 d)</button><button class="chip ${q.docs ? "on" : ""}" data-flag="docs">Documentación / VTV</button>
         ${L.can("vehicles.status") ? `<button class="chip ${q.deleted ? "on" : ""}" data-flag="deleted">Dados de baja</button>` : ""}</div>
       <p class="muted small">${d.rows.length} unidad(es)</p>
       ${L.table(d.rows, [
         { l: "", cls: "thumb-col", f: v => v.main_photo ? `<img class="thumb" src="${x(v.main_photo)}" alt="" loading="lazy">` : `<div class="thumb ph">Sin foto</div>` },
-        { l: "Unidad", f: v => `<strong>${x(v.brand)} ${x(v.model)}</strong> ${x(v.version || "")}${L.demo(v)}<br><small class="muted">${x(v.code)} · ${v.year || "s/año"} · ${v.km !== null ? L.num(v.km) + " km" : "s/km"} · ${x(v.plate || "s/dominio")}</small>` },
+        { l: "Unidad", f: v => `<strong>${x(v.brand)} ${x(v.model)}</strong> ${x(v.version || "")}${L.demo(v)}<br><small class="muted">${x(v.code)} · ${v.year || "s/año"} · ${v.km !== null ? L.num(v.km) + " km" : "s/km"} · ${x(v.plate || "s/dominio")}</small>${(v.doc_issues || []).length || v.docs_pending ? `<br><small class="warn-t" title="${x([...(v.doc_issues || []), v.docs_pending].filter(Boolean).join(" · "))}">📄 Documentación pendiente${(v.doc_issues || []).length ? ` (${v.doc_issues.length})` : ""}</small>` : ""}` },
         { l: "Estado", f: v => L.vstatus(v.status) + (v.publication_issues.length && ["listo", "publicado", "reservado"].includes(v.status) ? `<br><small class="warn-t" title="${x(v.publication_issues.join("; "))}">⚠ ${v.publication_issues.length} pendiente(s)</small>` : "") },
         { l: "Origen", f: v => x(v.origin_label) + (v.owner ? `<br><small class="muted">${x(v.owner.name)}</small>` : "") },
         { l: "Días", cls: "r", f: v => `<span class="${v.days_in_stock >= L.meta.settings.commercial.stale_days && !["vendido", "entregado"].includes(v.status) ? "warn-t" : ""}">${v.days_in_stock ?? "—"}</span>` },
@@ -157,7 +196,7 @@
     let t; $("#sq", m).addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => L.setQuery({ q: e.target.value }), 350); });
     $("#so", m).addEventListener("change", e => L.setQuery({ origin: e.target.value }));
     $$("[data-st]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: b.dataset.st, incomplete: "", stale: "", deleted: "", docs: "" })));
-    $$("[data-flag]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: "", incomplete: "", stale: "", deleted: "", docs: "", [b.dataset.flag]: r.q[b.dataset.flag] ? "" : "1" })));
+    $$("[data-flag]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: "", incomplete: "", stale: "", deleted: "", docs: "", cold: "", [b.dataset.flag]: r.q[b.dataset.flag] ? "" : "1" })));
     $("[data-import]", m)?.addEventListener("click", () => L.formModal({ title: "Importar unidades desde CSV", ok: "Importar",
       fields: `<p class="muted">Columnas reconocidas: Marca, Modelo, Versión, Año, Km, Combustible, Transmisión, Color, Dominio, VIN, Ubicación, Moneda, Precio publicación, Costo adquisición, Descripción. Separador ; o ,. Las unidades entran como "Ingresado".</p>
         <label class="fld full">Archivo CSV<input type="file" name="file" accept=".csv,text/csv" required></label>`,
@@ -224,7 +263,8 @@
     ${isNew && costs ? `<label class="chk"><input type="checkbox" name="register_acquisition_payable"> Registrar el pago al vendedor como cuenta por pagar (compra propia)</label>` : ""}
     </fieldset>
     <fieldset><legend>Publicación</legend>
-      ${fld("description", "Descripción comercial (se ve en el sitio)", v.description, { type: "textarea", full: true, rows: 4 })}
+      ${fld("description", "Descripción comercial (se ve en el sitio)", v.description, { type: "textarea", full: true, rows: 4, hint: "Podés armar un borrador con los datos cargados y después completarlo." })}
+      <div class="full"><button type="button" class="btn small ghost" data-gen-desc>✍️ Armar descripción con los datos</button></div>
       <div class="feat-grid" role="group" aria-label="Equipamiento">${feats.map(f => `<label class="chk"><input type="checkbox" name="features" value="${x(f)}" data-multi ${(v.features || []).includes(f) ? "checked" : ""}> ${x(f)}</label>`).join("")}</div>
       ${fld("features_extra", "Otro equipamiento (separado por comas)", "", { full: true })}
       ${fld("featured", "Destacar en la página principal", v.featured, { type: "checkbox" })}
@@ -250,6 +290,26 @@
     };
     o.addEventListener("change", toggle); toggle();
     L.bindPickers(f);
+    $("[data-gen-desc]", f)?.addEventListener("click", async () => {
+      const ta = f.description;
+      if (ta.value.trim().length > 20 && !await L.confirm("Ya hay una descripción. ¿Reemplazarla por el borrador armado con los datos?", { ok: "Reemplazar" })) return;
+      ta.value = describe(L.formData(f)); ta.dispatchEvent(new Event("input", { bubbles: true })); ta.focus();
+    });
+  }
+  // Borrador de descripción solo con datos cargados: no agrega afirmaciones que el sistema no puede verificar.
+  function describe(d) {
+    const feats = [...[].concat(d.features || []), ...String(d.features_extra || "").split(",").map(s => s.trim()).filter(Boolean)];
+    const title = [d.brand, d.model, d.version].filter(Boolean).join(" ");
+    const parts = [];
+    parts.push(`${title}${d.year ? " modelo " + d.year : ""}${d.condition === "0km" ? ", 0 km" : d.km ? `, con ${L.num(Number(String(d.km).replace(/\D/g, "")))} km` : ""}.`);
+    const tech = [d.engine && `motor ${d.engine}`, d.fuel && d.fuel.toLowerCase(), d.transmission && `transmisión ${d.transmission.toLowerCase()}`, d.traction && `tracción ${d.traction}`].filter(Boolean);
+    if (tech.length) parts.push(tech.join(", ").replace(/^./, c => c.toUpperCase()) + ".");
+    const body = [d.body_type, d.doors && `${d.doors} puertas`, d.color && `color ${d.color.toLowerCase()}`].filter(Boolean);
+    if (body.length) parts.push(body.join(", ").replace(/^./, c => c.toUpperCase()) + ".");
+    if (feats.length) parts.push(`Equipamiento: ${feats.join(", ")}.`);
+    if (d.warranty_info) parts.push(`Garantía: ${d.warranty_info}.`.replace(/\.\.$/, "."));
+    parts.push(`Podés verla en ${L.meta.settings.business.name}. Consultanos por formas de pago.`);
+    return parts.join(" ").replace(/\s+/g, " ").trim();
   }
   function vehiclePayload(d) {
     const extra = String(d.features_extra || "").split(",").map(s => s.trim()).filter(Boolean);
@@ -314,6 +374,7 @@
     if (L.can("deals.write") && ["publicado", "listo", "reservado"].includes(v.status)) actionBtns.push(`<button class="btn" data-sell>Vender</button>`);
     if (["publicado", "reservado"].includes(v.status)) actionBtns.push(`<a class="btn ghost" href="/autos/${x(v.slug)}" target="_blank" rel="noopener">Ver en el sitio ↗</a>`);
     if (["listo", "publicado", "reservado"].includes(v.status)) actionBtns.push(`<button class="btn ghost" data-adtext>Texto para publicar</button>`);
+    if (["publicado", "reservado"].includes(v.status) && (v.photos || []).some(p => p.visibility === "public")) actionBtns.push(`<button class="btn ghost" data-adimg>Imagen para redes</button>`);
     actionBtns.push(`<button class="btn ghost" data-print>Imprimir ficha</button>`);
     if (["listo", "publicado", "reservado"].includes(v.status)) actionBtns.push(`<button class="btn ghost" data-sticker>Ficha de parabrisas</button>`);
     if (v.origin === "consignacion" && L.can("vehicles.costs")) actionBtns.push(`<button class="btn ghost" data-consig-print>Acuerdo de consignación</button>`);
@@ -481,7 +542,7 @@
     $$("[data-void-exp]", m).forEach(b => b.addEventListener("click", async () => { const reason = await L.confirm("¿Anular este gasto?", { danger: true, ok: "Anular", input: "Motivo" }); if (reason) L.post(`/api/expenses/${b.dataset.voidExp}/void`, { reason }).then(() => { L.toast("Gasto anulado"); L.render(); }, L.fail); }));
     // Precio
     $("[data-price]", m)?.addEventListener("click", () => L.formModal({ title: "Cambiar precio", fields: `<div class="grid2">${fld("list_price", "Precio de publicación", v.list_price, { type: "number", min: 0, required: true })}${v.min_price !== undefined ? fld("min_price", "Precio mínimo", v.min_price, { type: "number", min: 0 }) : ""}</div><p class="muted small">El cambio queda registrado en el historial de precios y se refleja en el sitio público.</p>`,
-      submit: async d => { await L.put(`/api/vehicles/${id}`, d); L.toast("Precio actualizado"); L.render(); } }));
+      submit: async d => { await L.put(`/api/vehicles/${id}`, d); L.toast("Precio actualizado"); await L.render(); if (Number(d.list_price) > 0 && v.list_price && Number(d.list_price) < v.list_price) setTimeout(() => notifyPriceDrop({ ...v, list_price: Number(d.list_price) }, v.list_price), 60); } }));
     $("[data-ref]", m)?.addEventListener("click", () => L.formModal({ title: "Referencia de mercado", fields: `<div class="grid2">${fld("source", "Fuente", "", { ph: "Ej: aviso en portal, guía de precios" })}${fld("url", "Enlace", "", { type: "url", ph: "https://" })}${fld("price", "Precio", "", { type: "number", required: true })}${fld("currency", "Moneda", v.currency, { type: "select", options: ["ARS", "USD"], empty: false })}${fld("year", "Año", v.year, { type: "number" })}${fld("km", "Km", "", { type: "number" })}</div>${fld("notes", "Nota", "", { full: true })}`,
       submit: async d => { await L.post(`/api/vehicles/${id}/market-refs`, d); L.toast("Referencia agregada"); L.render(); } }));
     $$("[data-delref]", m).forEach(b => b.addEventListener("click", () => L.del(`/api/market-refs/${b.dataset.delref}`).then(() => L.render(), L.fail)));
@@ -499,6 +560,7 @@
       }));
     }).catch(e => { mbox.innerHTML = `<p class="muted">${x(e.message)}</p>`; });
     $("[data-adtext]", m)?.addEventListener("click", () => adText(v));
+    $("[data-adimg]", m)?.addEventListener("click", () => adImage(v));
     $("[data-sticker]", m)?.addEventListener("click", () => printSticker(v));
     $("[data-consig-print]", m)?.addEventListener("click", async () => {
       const owner = v.owner ? await L.get("/api/customers/" + v.owner.id).catch(() => v.owner) : null;
@@ -582,6 +644,27 @@
       <div class="sig"><div>Firma de quien entrega</div><div>Firma de quien recibe</div></div>`);
   }
   // Texto listo para copiar en Marketplace, Instagram, portales o WhatsApp (sin integración automática).
+  // Baja de precio: lista a quienes consultaron por la unidad o tienen intereses compatibles para avisarles por WhatsApp.
+  async function notifyPriceDrop(v, oldPrice) {
+    let leads = [], matches = [];
+    try { leads = (await L.get(`/api/leads?vehicle_id=${v.id}&status=abiertas`)).rows; } catch {}
+    try { matches = (await L.get(`/api/vehicles/${v.id}/matches`)).rows; } catch {}
+    const seen = new Set(); const people = [];
+    for (const l of leads) if (!seen.has(l.customer_id)) { seen.add(l.customer_id); people.push({ id: l.customer_id, name: l.customer_name, phone: l.customer_phone, why: "Consultó por esta unidad", lead_id: l.id }); }
+    for (const c of matches) if (!seen.has(c.id)) { seen.add(c.id); people.push({ id: c.id, name: c.name, phone: c.phone, why: (c.reasons || []).join(", ") || "Intereses compatibles" }); }
+    if (!people.length) return;
+    const link = ["publicado", "reservado"].includes(v.status) ? location.origin + "/autos/" + v.slug : "";
+    const vehiculo = `${v.brand} ${v.model} ${v.year || ""}`.trim(); const precio = money(v.list_price, v.currency);
+    L.modal({ title: `Bajó de ${money(oldPrice, v.currency)} a ${precio}: avisar a ${people.length} interesado${people.length === 1 ? "" : "s"}`, body: `<p class="muted small">El mensaje se abre en WhatsApp para revisarlo antes de enviar y queda registrado en la ficha del cliente.</p>
+      ${L.table(people, [{ l: "Cliente", f: c => `<a href="#/cliente/${c.id}">${x(c.name)}</a><br><small class="muted">${x(c.phone || "Sin teléfono")}</small>` }, { l: "Por qué", f: c => `<small>${x(c.why)}</small>` },
+        { l: "", f: c => c.phone ? `<a class="btn small wa" target="_blank" rel="noopener" data-drop-wa="${c.id}" href="${x(L.waUrl(c.phone, L.tpl("baja_precio", { nombre: L.first(c.name), vehiculo, precio, link })))}">WhatsApp</a>` : "" }])}`,
+      onOpen: mo => $$("[data-drop-wa]", mo).forEach(a => a.addEventListener("click", () => {
+        const c = people.find(z => z.id === Number(a.dataset.dropWa)); a.textContent = "Enviado ✓"; a.classList.add("ghost");
+        if (L.can("leads.write")) L.post("/api/activities", { customer_id: c.id, lead_id: c.lead_id, type: "whatsapp", note: `Aviso de baja de precio: ${vehiculo} a ${precio}` }).catch(() => {});
+      })) });
+  }
+  L.notifyPriceDrop = notifyPriceDrop;
+
   function adText(v) {
     const s = L.meta.settings; const link = location.origin + "/autos/" + v.slug;
     const price = s.site.show_prices && v.list_price ? money(v.list_price, v.currency) : "Consultar precio";
@@ -612,6 +695,40 @@
       } });
   }
   // Ficha para exhibir en el parabrisas del salón: precio grande, datos clave y dirección de la ficha web.
+  // Imagen 1080×1350 para estados de WhatsApp, Instagram o Marketplace: foto principal, precio, datos y QR a la ficha.
+  async function adImage(v) {
+    const s = L.meta.settings; const b = s.business;
+    const ph = (v.photos || []).filter(p => p.visibility === "public").sort((a, c) => (c.is_main - a.is_main) || (a.position - c.position))[0];
+    const load = src => new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => fail(new Error("No se pudo cargar " + src)); i.src = src; });
+    try {
+      const [img, qr, logo] = await Promise.all([load(ph.url), load(`/qr.svg?p=${encodeURIComponent("/autos/" + v.slug)}`), load(b.logo_url || "/assets/logo-web.png").catch(() => null)]);
+      const W = 1080, H = 1350, c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d");
+      g.fillStyle = "#0d0d10"; g.fillRect(0, 0, W, H);
+      const ih = 760, r = Math.max(W / img.width, ih / img.height), dw = img.width * r, dh = img.height * r; g.drawImage(img, (W - dw) / 2, (ih - dh) / 2, dw, dh);
+      if (v.status === "reservado") { g.fillStyle = "#f59e0b"; g.fillRect(40, 40, 300, 70); g.fillStyle = "#111"; g.font = "bold 40px Arial"; g.fillText("RESERVADO", 60, 90); }
+      g.fillStyle = "#d3202a"; g.fillRect(0, ih, W, 10);
+      const fit = (t, max, size, weight = "bold") => { let z = size; do { g.font = `${weight} ${z}px Arial`; z -= 2; } while (g.measureText(t).width > max && z > 20); return t; };
+      g.fillStyle = "#fff"; g.fillText(fit(`${v.brand} ${v.model}`, W - 80, 76), 40, ih + 100);
+      g.fillStyle = "#c9c9cf"; g.fillText(fit([v.version, v.year].filter(Boolean).join(" · "), W - 80, 40, "normal"), 40, ih + 155);
+      const data = [v.km !== null && v.km !== undefined ? L.num(v.km) + " km" : null, v.fuel, v.transmission].filter(Boolean).join("  ·  ");
+      g.fillStyle = "#fff"; g.fillText(fit(data, W - 80, 38, "normal"), 40, ih + 215);
+      const price = s.site.show_prices && v.list_price ? money(v.list_price, v.currency) : "Consultá el precio";
+      g.fillStyle = "#fff"; g.fillText(fit(price, 620, 92), 40, ih + 340);
+      g.fillStyle = "#fff"; g.fillRect(W - 300, ih + 240, 260, 260); g.drawImage(qr, W - 290, ih + 250, 240, 240);
+      g.fillStyle = "#c9c9cf"; g.font = "normal 26px Arial"; g.fillText("Escaneá para ver fotos y datos", W - 300 - 380, ih + 470);
+      if (logo) g.drawImage(logo, 40, H - 120, 80, 80);
+      g.fillStyle = "#fff"; g.font = "bold 34px Arial"; g.fillText(b.name, logo ? 140 : 40, H - 85);
+      g.fillStyle = "#c9c9cf"; g.font = "normal 26px Arial"; g.fillText([b.whatsapp || b.phone, b.city].filter(Boolean).join(" · "), logo ? 140 : 40, H - 48);
+      const blob = await new Promise(ok => c.toBlob(ok, "image/jpeg", 0.9));
+      const file = new File([blob], `${v.code}-${U_slug(v.brand + "-" + v.model)}.jpg`, { type: "image/jpeg" });
+      const url = URL.createObjectURL(blob);
+      L.modal({ title: "Imagen para redes", body: `<img src="${url}" alt="Vista previa" style="width:100%;max-width:360px;display:block;margin:0 auto 12px;border-radius:8px">
+        <p class="muted small">1080 × 1350 px, sirve para estados de WhatsApp, Instagram y Marketplace. Si la unidad cambia de precio, generala de nuevo.</p>`,
+        actions: `${navigator.canShare && navigator.canShare({ files: [file] }) ? `<button class="btn" data-share-img>Compartir</button>` : ""}<a class="btn ${navigator.canShare ? "ghost" : ""}" href="${url}" download="${x(file.name)}">Descargar</a>`,
+        onOpen: mo => $("[data-share-img]", mo)?.addEventListener("click", () => navigator.share({ files: [file], text: `${v.brand} ${v.model} ${v.year || ""} — ${location.origin}/autos/${v.slug}` }).catch(() => {})) });
+    } catch (e) { L.fail(e); }
+  }
+  const U_slug = t => String(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
   function printSticker(v) {
     const s = L.meta.settings; const b = s.business;
     const url = (b.site_url || location.origin).replace(/^https?:\/\//, "").replace(/\/$/, "") + "/autos/" + v.slug;

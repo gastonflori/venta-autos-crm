@@ -299,6 +299,87 @@ const migrations = [
         adjustment_movement_id INTEGER REFERENCES movements(id), notes TEXT,
         user_id INTEGER REFERENCES users(id), created_at TEXT NOT NULL);
     `
+  },
+  {
+    id: 7,
+    name: "recibos_numerados",
+    // Tabla nueva: no modifica datos existentes. El id es el número correlativo del recibo.
+    sql: `
+      CREATE TABLE receipts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, movement_id INTEGER NOT NULL UNIQUE REFERENCES movements(id),
+        issued_at TEXT NOT NULL, issued_by INTEGER REFERENCES users(id),
+        print_count INTEGER NOT NULL DEFAULT 1, last_printed_at TEXT NOT NULL);
+    `
+  },
+  {
+    id: 8,
+    name: "tramite_de_transferencia",
+    // Tabla nueva, sin cambios en datos existentes.
+    sql: `
+      CREATE TABLE transfer_steps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER NOT NULL REFERENCES sales(id),
+        position INTEGER NOT NULL, title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pendiente' CHECK (status IN ('pendiente','en_tramite','listo','no_aplica')),
+        due_date TEXT, done_at TEXT, notes TEXT, updated_by INTEGER REFERENCES users(id), updated_at TEXT NOT NULL);
+      CREATE INDEX idx_transfer_steps_sale ON transfer_steps(sale_id);
+    `
+  },
+  {
+    id: 9,
+    name: "indices_de_rendimiento",
+    // Solo índices: no cambia datos. Detectados con scripts/benchmark.js (2.000 unidades, 5.000 clientes, 20.000 movimientos).
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_installments_plan ON installments(plan_id);
+      CREATE INDEX IF NOT EXISTS idx_movements_installment ON movements(installment_id);
+      CREATE INDEX IF NOT EXISTS idx_movements_customer ON movements(customer_id);
+      CREATE INDEX IF NOT EXISTS idx_movements_reservation ON movements(reservation_id);
+      CREATE INDEX IF NOT EXISTS idx_movements_expense ON movements(expense_id);
+      CREATE INDEX IF NOT EXISTS idx_movements_vehicle ON movements(vehicle_id);
+      CREATE INDEX IF NOT EXISTS idx_movements_account ON movements(account_id);
+      CREATE INDEX IF NOT EXISTS idx_expenses_sale ON expenses(sale_id);
+      CREATE INDEX IF NOT EXISTS idx_expenses_kind_date ON expenses(kind, date);
+      CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(customer_id);
+      CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(date);
+      CREATE INDEX IF NOT EXISTS idx_plans_sale ON installment_plans(sale_id);
+      CREATE INDEX IF NOT EXISTS idx_leads_customer ON leads(customer_id);
+      CREATE INDEX IF NOT EXISTS idx_leads_vehicle ON leads(vehicle_id);
+      CREATE INDEX IF NOT EXISTS idx_tasks_sale ON tasks(sale_id);
+      CREATE INDEX IF NOT EXISTS idx_tasks_customer ON tasks(customer_id);
+      CREATE INDEX IF NOT EXISTS idx_tasks_vehicle ON tasks(vehicle_id);
+      CREATE INDEX IF NOT EXISTS idx_reservations_customer ON reservations(customer_id);
+      CREATE INDEX IF NOT EXISTS idx_activities_customer ON activities(customer_id);
+      CREATE INDEX IF NOT EXISTS idx_price_history_vehicle ON price_history(vehicle_id, field, at);
+      CREATE INDEX IF NOT EXISTS idx_receipts_movement ON receipts(movement_id);
+      CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_log(action, at);
+    `
+  },
+  {
+    id: 10,
+    name: "encuestas_de_satisfaccion",
+    // Tabla nueva, sin cambios en datos existentes.
+    sql: `
+      CREATE TABLE surveys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER NOT NULL REFERENCES sales(id), customer_id INTEGER NOT NULL REFERENCES customers(id),
+        token_hash TEXT NOT NULL UNIQUE, created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+        answered_at TEXT, score INTEGER CHECK (score BETWEEN 0 AND 10), comment TEXT);
+      CREATE INDEX idx_surveys_sale ON surveys(sale_id);
+    `
+  },
+  {
+    id: 11,
+    name: "calendario_ics",
+    // Tabla nueva: enlace privado de calendario por usuario.
+    sql: `
+      CREATE TABLE calendar_tokens (user_id INTEGER PRIMARY KEY REFERENCES users(id), token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
+    `
+  },
+  {
+    id: 12,
+    name: "indices_inspecciones",
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_inspection_items_insp ON inspection_items(inspection_id);
+      CREATE INDEX IF NOT EXISTS idx_inspections_vehicle ON inspections(vehicle_id);
+    `
   }
 ];
 

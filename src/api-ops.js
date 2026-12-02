@@ -133,7 +133,8 @@ module.exports = function register(app) {
     if (q.to) w.push("s.date <= ?"), p.push(q.to);
     if (q.seller_id) w.push("s.seller_id = ?"), p.push(Number(q.seller_id));
     if (ctx.user.role === "vendedor") w.push("s.seller_id = ?"), p.push(ctx.user.id);
-    const rows = ctx.db.prepare(`SELECT s.*, c.name AS customer_name, v.code AS vehicle_code, v.brand || ' ' || v.model || COALESCE(' ' || v.year,'') AS vehicle_title, u.name AS seller_name
+    if (q.transfer === "1") w.push("s.status <> 'anulada' AND EXISTS (SELECT 1 FROM transfer_steps t WHERE t.sale_id = s.id AND t.status IN ('pendiente','en_tramite'))");
+    const rows = ctx.db.prepare(`SELECT s.*, (SELECT COUNT(*) FROM transfer_steps t WHERE t.sale_id = s.id) AS tr_total, (SELECT COUNT(*) FROM transfer_steps t WHERE t.sale_id = s.id AND t.status IN ('listo','no_aplica')) AS tr_done, c.name AS customer_name, v.code AS vehicle_code, v.brand || ' ' || v.model || COALESCE(' ' || v.year,'') AS vehicle_title, u.name AS seller_name
       FROM sales s JOIN customers c ON c.id = s.customer_id JOIN vehicles v ON v.id = s.vehicle_id LEFT JOIN users u ON u.id = s.seller_id WHERE ${w.join(" AND ")} ORDER BY s.date DESC, s.id DESC LIMIT 500`).all(...p);
     return { rows: rows.map(s => { const sum = F.saleSummary(ctx.db, s); return { ...s, balance: sum.balance, collected: sum.collected, has_plan: !!sum.plan, overdue: sum.plan?.overdue || 0,
       realized_margin: ctx.can("reports.financial") ? sum.economics.realized_margin : undefined }; }) };
@@ -243,6 +244,7 @@ module.exports = function register(app) {
     // Tareas de entrega (checklist configurable)
     const insT = ctx.db.prepare("INSERT INTO tasks (title, type, priority, due_at, assigned_user_id, vehicle_id, customer_id, sale_id, created_by, created_at, updated_at) VALUES (?, 'entrega', 'alta', ?, ?, ?, ?, ?, ?, ?, ?)");
     for (const t of s.lists.delivery_checklist || []) insT.run(`${t} — ${number}`, U.datetime(b.delivery_planned_at), sellerId, v.id, customerId, saleId, ctx.user.id, now, now);
+    startTransfer(ctx, saleId);
     closeLeads(ctx, customerId, v.id, U.idOrNull(b.lead_id), "vendido");
     audit(ctx, "vehicle", v.id, "sale", `Vendido — operación ${number} a ${customer.name} por ${U.fmtMoney(finalPrice, currency)}`);
     audit(ctx, "sale", saleId, "create", `Venta ${number}: ${H.vehicleTitle(v)} a ${customer.name}, ${U.fmtMoney(finalPrice, currency)}`);
@@ -258,6 +260,8 @@ module.exports = function register(app) {
       trade_in_vehicle: sale.trade_in_vehicle_id ? ctx.db.prepare("SELECT id, code, brand, model, year, plate, status FROM vehicles WHERE id = ?").get(sale.trade_in_vehicle_id) : null,
       reservation: sale.reservation_id ? ctx.db.prepare("SELECT * FROM reservations WHERE id = ?").get(sale.reservation_id) : null,
       tasks: ctx.db.prepare("SELECT t.*, u.name AS assigned_name FROM tasks t LEFT JOIN users u ON u.id = t.assigned_user_id WHERE t.sale_id = ? ORDER BY t.id").all(sale.id),
+      transfer_steps: app.transferSteps(ctx.db, sale.id),
+      survey: ctx.db.prepare("SELECT created_at, expires_at, answered_at, score, comment FROM surveys WHERE sale_id = ? ORDER BY id DESC LIMIT 1").get(sale.id) || null,
       documents: ctx.can("files.private") ? H.filesFor(ctx.db, "sale", sale.id) : [],
       history: ctx.db.prepare("SELECT at, user_name, action, summary FROM audit_log WHERE entity = 'sale' AND entity_id = ? ORDER BY id DESC").all(sale.id) };
     if (ctx.can("expenses.read")) out.expenses = F.expenseRows(ctx.db, "e.sale_id = ?", [sale.id]).map(e => ({ ...e, status: F.expenseStatus(e) }));
@@ -355,6 +359,99 @@ module.exports = function register(app) {
     return { ok: true };
   });
 
+  // Trámite de transferencia: checklist por venta (configurable en Listas). Es seguimiento interno, no una verificación oficial.
+  const STEP_STATUS = { pendiente: "Pendiente", en_tramite: "En trámite", listo: "Listo", no_aplica: "No aplica" };
+  function startTransfer(ctx, saleId) {
+    if (ctx.db.prepare("SELECT COUNT(*) n FROM transfer_steps WHERE sale_id = ?").get(saleId).n) return 0;
+    const steps = C.getSettings(ctx.db).lists.transfer_steps || [];
+    const ins = ctx.db.prepare("INSERT INTO transfer_steps (sale_id, position, title, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)");
+    steps.forEach((t, i) => ins.run(saleId, i, String(t).slice(0, 120), ctx.user?.id || null, U.nowIso()));
+    return steps.length;
+  }
+  app.transferSteps = (db, saleId) => db.prepare("SELECT t.*, u.name AS updated_by_name FROM transfer_steps t LEFT JOIN users u ON u.id = t.updated_by WHERE t.sale_id = ? ORDER BY t.position, t.id").all(saleId)
+    .map(t => ({ ...t, status_label: STEP_STATUS[t.status] }));
+  r("POST", "/api/sales/:id/transfer/start", { perm: "deals.write" }, ctx => tx(ctx.db, () => {
+    const sale = getOr404(ctx.db, "sales", ctx.params.id, "Venta no encontrada");
+    if (sale.status === "anulada") throw U.bad("La venta está anulada");
+    const n = startTransfer(ctx, sale.id);
+    if (!n) throw U.bad("El trámite ya está iniciado o no hay pasos configurados (Configuración → Listas)");
+    audit(ctx, "sale", sale.id, "transfer", `Trámite de transferencia iniciado (${n} pasos)`);
+    return { steps: app.transferSteps(ctx.db, sale.id) };
+  }));
+  r("PUT", "/api/transfer-steps/:id", { perm: "deals.write" }, ctx => {
+    const t = getOr404(ctx.db, "transfer_steps", ctx.params.id, "Paso inexistente");
+    const b = ctx.body;
+    const status = U.oneOf(b.status ?? t.status, Object.keys(STEP_STATUS), { label: "Estado" });
+    const due = "due_date" in b ? U.date(b.due_date) : t.due_date;
+    const notes = "notes" in b ? U.str(b.notes, { max: 500 }) : t.notes;
+    const doneAt = ["listo", "no_aplica"].includes(status) ? (t.done_at && ["listo", "no_aplica"].includes(t.status) ? t.done_at : U.nowLocal()) : null;
+    ctx.db.prepare("UPDATE transfer_steps SET status = ?, due_date = ?, notes = ?, done_at = ?, updated_by = ?, updated_at = ? WHERE id = ?").run(status, due, notes, doneAt, ctx.user.id, U.nowIso(), t.id);
+    if (status !== t.status) audit(ctx, "sale", t.sale_id, "transfer", `Transferencia — ${t.title}: ${STEP_STATUS[status]}${notes && notes !== t.notes ? ` (${notes})` : ""}`);
+    return { step: app.transferSteps(ctx.db, t.sale_id).find(z => z.id === t.id) };
+  });
+  // Calendario: enlace privado .ics por usuario para suscribirse desde Google Calendar o el celular.
+  r("POST", "/api/me/calendar", {}, ctx => {
+    const token = crypto.randomBytes(24).toString("base64url");
+    ctx.db.prepare("INSERT INTO calendar_tokens (user_id, token_hash, created_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET token_hash = excluded.token_hash, created_at = excluded.created_at").run(ctx.user.id, U.tokenHash(token), U.nowIso());
+    audit(ctx, "user", ctx.user.id, "calendar", "Enlace de calendario generado (el anterior deja de funcionar)");
+    return { path: `/api/public/calendar/${token}.ics` };
+  });
+  r("GET", "/api/public/calendar/:file", { public: true, rate: 60 }, ctx => {
+    const token = String(ctx.params.file).replace(/\.ics$/, "");
+    const u = ctx.db.prepare("SELECT u.* FROM calendar_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND u.active = 1").get(U.tokenHash(token));
+    if (!u) throw U.notFound("Calendario no encontrado");
+    const from = U.todayAR(-30), to = U.todayAR(120);
+    const esc = t => String(t || "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+    const fold = l => { const out = []; let s0 = l; while (Buffer.byteLength(s0) > 73) { let n = 73; while (Buffer.byteLength(s0.slice(0, n)) > 73) n--; out.push(s0.slice(0, n)); s0 = " " + s0.slice(n); } out.push(s0); return out.join("\r\n"); };
+    const dt = local => local.replace(/[-:]/g, "").slice(0, 13) + "00"; // hora local de Argentina (TZID)
+    const ev = [];
+    const mine = u.role === "admin" || u.role === "administrativo" ? "" : " AND (t.assigned_user_id = @uid OR t.assigned_user_id IS NULL OR t.created_by = @uid)";
+    for (const t of ctx.db.prepare(`SELECT t.id, t.title, t.type, t.due_at, t.notes, v.code, c.name AS customer, c.phone FROM tasks t LEFT JOIN vehicles v ON v.id = t.vehicle_id LEFT JOIN customers c ON c.id = t.customer_id
+      WHERE t.status IN ('pendiente','en_curso') AND t.due_at IS NOT NULL AND substr(t.due_at,1,10) BETWEEN @from AND @to${mine}`).all(mine ? { from, to, uid: u.id } : { from, to })) {
+      const has = t.due_at.length > 10; const start = has ? dt(t.due_at) : t.due_at.replace(/-/g, "");
+      const end = has ? dt(new Date(Date.parse(t.due_at.slice(0, 16) + ":00Z") + 3600000).toISOString().slice(0, 16)) : null;
+      ev.push([`UID:tarea-${t.id}@lake`, has ? `DTSTART;TZID=America/Argentina/Buenos_Aires:${start}` : `DTSTART;VALUE=DATE:${start}`, has ? `DTEND;TZID=America/Argentina/Buenos_Aires:${end}` : null,
+        `SUMMARY:${esc(t.title)}`, `DESCRIPTION:${esc([t.code && "Unidad " + t.code, t.customer, t.phone, t.notes].filter(Boolean).join(" · "))}`]);
+    }
+    if (C.can(u, "deals.read")) for (const r0 of ctx.db.prepare("SELECT r.id, r.expires_at, v.code, v.brand || ' ' || v.model AS title, c.name FROM reservations r JOIN vehicles v ON v.id = r.vehicle_id JOIN customers c ON c.id = r.customer_id WHERE r.status = 'activa' AND r.expires_at BETWEEN ? AND ?" + (mine ? " AND (r.seller_id = ? OR r.seller_id IS NULL)" : "")).all(...(mine ? [from, to, u.id] : [from, to])))
+      ev.push([`UID:reserva-${r0.id}@lake`, `DTSTART;VALUE=DATE:${r0.expires_at.replace(/-/g, "")}`, `SUMMARY:${esc(`Vence reserva ${r0.title} (${r0.code})`)}`, `DESCRIPTION:${esc(r0.name)}`]);
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
+    const name = C.getSettings(ctx.db).business.name;
+    const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Lake Motors//Agenda//ES", "CALSCALE:GREGORIAN", `X-WR-CALNAME:${esc(name + " — " + u.name)}`, "X-WR-TIMEZONE:America/Argentina/Buenos_Aires",
+      ...ev.flatMap(e => ["BEGIN:VEVENT", `DTSTAMP:${stamp}`, ...e.filter(Boolean), "END:VEVENT"]), "END:VCALENDAR"];
+    ctx.res.writeHead(200, { "Content-Type": "text/calendar; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": 'inline; filename="agenda.ics"' });
+    ctx.res.end(lines.map(fold).join("\r\n") + "\r\n");
+  });
+  // Encuesta de satisfacción posventa: enlace único (30 días) que el cliente responde sin cuenta.
+  r("POST", "/api/sales/:id/survey", { perm: "deals.write" }, ctx => tx(ctx.db, () => {
+    const sale = getOr404(ctx.db, "sales", ctx.params.id, "Venta no encontrada");
+    if (sale.status === "anulada") throw U.bad("La venta está anulada");
+    if (ctx.db.prepare("SELECT 1 FROM surveys WHERE sale_id = ? AND answered_at IS NOT NULL").get(sale.id)) throw U.bad("El cliente ya respondió la encuesta de esta venta");
+    const token = crypto.randomBytes(18).toString("base64url");
+    ctx.db.prepare("DELETE FROM surveys WHERE sale_id = ? AND answered_at IS NULL").run(sale.id);
+    ctx.db.prepare("INSERT INTO surveys (sale_id, customer_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)").run(sale.id, sale.customer_id, U.tokenHash(token), ctx.user.id, U.nowIso(), new Date(Date.now() + 30 * 86400000).toISOString());
+    audit(ctx, "sale", sale.id, "survey", "Enlace de encuesta de satisfacción generado");
+    return { path: `/encuesta?t=${token}` };
+  }));
+  app.surveyByToken = (db, t) => t ? db.prepare(`SELECT sv.*, c.name AS customer_name, v.brand || ' ' || v.model AS vehicle FROM surveys sv JOIN customers c ON c.id = sv.customer_id JOIN sales s ON s.id = sv.sale_id JOIN vehicles v ON v.id = s.vehicle_id
+    WHERE sv.token_hash = ?`).get(U.tokenHash(String(t))) || null : null;
+  r("POST", "/api/public/survey", { public: true, rate: 10 }, ctx => tx(ctx.db, () => {
+    const sv = app.surveyByToken(ctx.db, ctx.body.t);
+    if (!sv || sv.expires_at < U.nowIso()) throw U.bad("El enlace de la encuesta no es válido o venció.");
+    if (sv.answered_at) throw U.bad("Esta encuesta ya fue respondida. ¡Gracias!");
+    const score = U.num(ctx.body.score, { int: true, min: 0, max: 10, required: true, label: "Puntaje" });
+    const comment = U.str(ctx.body.comment, { max: 1000 });
+    const now = U.nowIso();
+    ctx.db.prepare("UPDATE surveys SET answered_at = ?, score = ?, comment = ? WHERE id = ?").run(now, score, comment, sv.id);
+    ctx.db.prepare("INSERT INTO activities (customer_id, type, note, at) VALUES (?, 'otro', ?, ?)").run(sv.customer_id, `Encuesta de satisfacción: ${score}/10${comment ? " — " + comment : ""}`, now);
+    if (score <= 6) {
+      const sale = ctx.db.prepare("SELECT seller_id, vehicle_id, number FROM sales WHERE id = ?").get(sv.sale_id);
+      ctx.db.prepare("INSERT INTO tasks (title, type, priority, due_at, assigned_user_id, vehicle_id, customer_id, sale_id, created_at, updated_at) VALUES (?, 'posventa', 'alta', ?, ?, ?, ?, ?, ?, ?)")
+        .run(`Contactar a ${sv.customer_name}: calificó ${score}/10 la compra ${sale.number}`, U.nowLocal(), sale.seller_id, sale.vehicle_id, sv.customer_id, sv.sale_id, now, now);
+    }
+    audit({ ...ctx, user: null }, "sale", sv.sale_id, "survey", `Encuesta respondida: ${score}/10`);
+    return { ok: true };
+  }));
   r("POST", "/api/sales/:id/deliver", { perm: "deals.write" }, ctx => tx(ctx.db, () => {
     const sale = getOr404(ctx.db, "sales", ctx.params.id, "Venta no encontrada");
     if (sale.status !== "confirmada") throw U.bad("Solo se puede entregar una venta confirmada");
@@ -363,6 +460,9 @@ module.exports = function register(app) {
     const when = U.datetime(ctx.body.delivered_at) || U.nowLocal();
     ctx.db.prepare("UPDATE sales SET status = 'entregada', delivered_at = ?, updated_at = ? WHERE id = ?").run(when, U.nowIso(), sale.id);
     ctx.db.prepare("UPDATE vehicles SET status = 'entregado', delivered_at = ?, updated_at = ? WHERE id = ?").run(when, U.nowIso(), sale.vehicle_id);
+    // Checklist de entrega: se marcan como hechos los ítems que confirma quien entrega; los demás quedan pendientes.
+    const doneIds = (Array.isArray(ctx.body.done_task_ids) ? ctx.body.done_task_ids : []).map(Number).filter(Number.isInteger);
+    for (const tid of doneIds) ctx.db.prepare("UPDATE tasks SET status = 'hecha', done_at = ?, updated_at = ? WHERE id = ? AND sale_id = ? AND type = 'entrega' AND status IN ('pendiente','en_curso')").run(U.nowIso(), U.nowIso(), tid, sale.id);
     // Seguimiento posventa automático (días configurables en Parámetros)
     const days = (C.getSettings(ctx.db).commercial.postsale_days || []).map(Number).filter(n => n > 0 && n <= 730);
     const veh = ctx.db.prepare("SELECT brand, model FROM vehicles WHERE id = ?").get(sale.vehicle_id);
@@ -491,11 +591,13 @@ module.exports = function register(app) {
       FROM installment_plans p JOIN sales sa ON sa.id = p.sale_id JOIN customers c ON c.id = p.customer_id JOIN vehicles v ON v.id = sa.vehicle_id WHERE p.status = 'activo'`).all();
     const today = U.todayAR(); const soon = U.todayAR(Number(ctx.query.days || s.commercial.installment_alert_days));
     let rows = [];
+    const lastRem = ctx.db.prepare("SELECT MAX(at) AS at FROM activities WHERE customer_id = ? AND type = 'whatsapp' AND note LIKE 'Recordatorio de cuotas%'");
     for (const p of plans) {
       if (ctx.user.role === "vendedor" && p.seller_id !== ctx.user.id) continue;
+      p.last_reminder_at = lastRem.get(p.customer_id).at;
       const items = ctx.db.prepare(`SELECT i.*, (SELECT COALESCE(SUM(m.amount),0) FROM movements m WHERE m.installment_id = i.id AND m.voided_at IS NULL AND m.type='ingreso') AS paid FROM installments i WHERE plan_id = ? ORDER BY number`).all(p.id);
       for (const i of items) rows.push({ ...F.decorateInstallment(i, today, p.late_fee_pct_monthly), plan_id: p.id, count: p.count, currency: p.currency, sale_id: p.sale_id, sale_number: p.sale_number,
-        customer_id: p.customer_id, customer_name: p.customer_name, customer_phone: p.customer_phone, vehicle_title: p.vehicle_title });
+        customer_id: p.customer_id, customer_name: p.customer_name, customer_phone: p.customer_phone, vehicle_title: p.vehicle_title, last_reminder_at: p.last_reminder_at });
     }
     const f = ctx.query.filter || "pendientes";
     if (f === "vencidas") rows = rows.filter(i => i.status === "vencida");
@@ -622,6 +724,62 @@ module.exports = function register(app) {
     });
     return { ok: true };
   });
+  // Datos para reimprimir un recibo interno, con el saldo de la operación a la fecha del cobro.
+  function receiptData(ctx) {
+    const db = ctx.db;
+    const mv = db.prepare(`SELECT m.*, a.name AS account_name, u.name AS user_name FROM movements m LEFT JOIN accounts a ON a.id = m.account_id
+      LEFT JOIN users u ON u.id = m.created_by WHERE m.id = ?`).get(Number(ctx.params.id));
+    if (!mv) throw U.notFound("Movimiento inexistente");
+    if (mv.type !== "ingreso") throw U.bad("Solo se emiten recibos de ingresos.");
+    if (!mv.sale_id && !mv.reservation_id && !mv.customer_id) throw U.bad("El ingreso no está vinculado a un cliente.");
+    if (!mv.sale_id && !mv.reservation_id && !ctx.can("cash.read")) throw U.forbidden();
+    let sale = mv.sale_id ? db.prepare("SELECT * FROM sales WHERE id = ?").get(mv.sale_id) : null;
+    const reservation = mv.reservation_id ? db.prepare("SELECT * FROM reservations WHERE id = ?").get(mv.reservation_id) : null;
+    if (!sale && reservation && reservation.sale_id) sale = db.prepare("SELECT * FROM sales WHERE id = ?").get(reservation.sale_id);
+    const customerId = mv.customer_id || (sale && sale.customer_id) || (reservation && reservation.customer_id);
+    const customer = customerId ? db.prepare("SELECT id, name, doc_type, doc_number, phone, email FROM customers WHERE id = ?").get(customerId) : null;
+    const vehicleId = (sale && sale.vehicle_id) || (reservation && reservation.vehicle_id) || mv.vehicle_id;
+    const vehicle = vehicleId ? db.prepare("SELECT id, code, brand, model, version, year, plate FROM vehicles WHERE id = ?").get(vehicleId) : null;
+    const out = { movement: mv, customer, vehicle: vehicle ? { ...vehicle, title: [vehicle.brand, vehicle.model, vehicle.version].filter(Boolean).join(" ") } : null,
+      sale: null, reservation: reservation ? { id: reservation.id, date: reservation.date, expires_at: reservation.expires_at, deposit_amount: reservation.deposit_amount, currency: reservation.currency, agreed_price: reservation.agreed_price, status: reservation.status } : null,
+      installment: null, business: C.getSettings(db).business };
+    if (mv.installment_id) out.installment = db.prepare("SELECT number, due_date, amount FROM installments WHERE id = ?").get(mv.installment_id);
+    if (sale) {
+      const plan = F.planInfo(db, sale.id);
+      const interest = plan ? U.r2(plan.interest_total || 0) : 0;
+      const totalDue = U.r2(sale.final_price + interest);
+      // Cobros hasta este movimiento inclusive (por fecha y, dentro del mismo día, por orden de registro).
+      const prior = db.prepare(`SELECT type, category, amount FROM movements WHERE voided_at IS NULL AND currency = ?
+        AND (sale_id = ? OR (reservation_id IS NOT NULL AND reservation_id = ?)) AND (date < ? OR (date = ? AND id <= ?))`)
+        .all(sale.currency, sale.id, sale.reservation_id || -1, mv.date, mv.date, mv.id);
+      const collected = U.r2(prior.filter(m => m.type === "ingreso").reduce((s, m) => s + m.amount, 0));
+      const refunded = U.r2(prior.filter(m => m.type === "egreso" && m.category === "Devolución a cliente").reduce((s, m) => s + m.amount, 0));
+      const current = F.saleSummary(db, sale);
+      out.sale = { id: sale.id, number: sale.number, date: sale.date, currency: sale.currency, status: sale.status, final_price: sale.final_price,
+        interest, total_due: totalDue, trade_in: U.r2(sale.trade_in_value), collected_to_date: collected,
+        balance_at_date: sale.status === "anulada" ? 0 : U.r2(totalDue - sale.trade_in_value - collected + refunded),
+        balance_now: current.balance, same_currency: mv.currency === sale.currency };
+    }
+    const rc = db.prepare("SELECT * FROM receipts WHERE movement_id = ?").get(mv.id);
+    out.receipt = rc ? { number: rc.id, issued_at: rc.issued_at, print_count: rc.print_count } : null;
+    return out;
+  }
+  r("GET", "/api/movements/:id/receipt", { perm: "deals.read" }, ctx => receiptData(ctx));
+  // Emitir o reimprimir: la primera vez asigna el número correlativo; las siguientes se marcan como duplicado.
+  r("POST", "/api/movements/:id/receipt", { perm: "deals.read" }, ctx => tx(ctx.db, () => {
+    const out = receiptData(ctx);
+    if (out.movement.voided_at) throw U.bad("El movimiento está anulado: no se emite recibo.");
+    const now = U.nowIso();
+    if (out.receipt) {
+      ctx.db.prepare("UPDATE receipts SET print_count = print_count + 1, last_printed_at = ? WHERE movement_id = ?").run(now, out.movement.id);
+      out.receipt.print_count += 1; out.receipt.duplicate = true;
+    } else {
+      const id = Number(ctx.db.prepare("INSERT INTO receipts (movement_id, issued_at, issued_by, last_printed_at) VALUES (?, ?, ?, ?)").run(out.movement.id, now, ctx.user.id, now).lastInsertRowid);
+      out.receipt = { number: id, issued_at: now, print_count: 1, duplicate: false };
+      audit(ctx, "movement", out.movement.id, "receipt", `Recibo N° ${String(id).padStart(6, "0")} emitido`);
+    }
+    return out;
+  }));
   r("POST", "/api/movements/:id/reconcile", { perm: "cash.write" }, ctx => {
     const m = getOr404(ctx.db, "movements", ctx.params.id);
     ctx.db.prepare("UPDATE movements SET reconciled = ? WHERE id = ?").run(ctx.body.reconciled === false ? 0 : 1, m.id);
@@ -704,9 +862,25 @@ module.exports = function register(app) {
     if (out.installments?.overdue.count) alerts.push({ level: "alta", text: `${out.installments.overdue.count} cuota(s) vencida(s)`, link: "#/cuotas?filter=vencidas" });
     if (out.reservations.expired) alerts.push({ level: "alta", text: `${out.reservations.expired} reserva(s) vencida(s) sin resolver`, link: "#/operaciones?tab=reservas" });
     if (out.reservations.expiring) alerts.push({ level: "media", text: `${out.reservations.expiring} reserva(s) vencen en los próximos 2 días`, link: "#/operaciones?tab=reservas" });
+    if (ctx.can("appraisals.write")) {
+      const webApps = ctx.db.prepare("SELECT COUNT(*) AS n FROM appraisals WHERE status = 'pendiente' AND user_id IS NULL AND is_demo = 0").get().n;
+      if (webApps) alerts.push({ level: "alta", text: `${webApps} pedido(s) de tasación desde el sitio sin responder`, link: "#/tasaciones?web=1" });
+    }
+    if (ctx.can("deals.read")) {
+      const tr = db.prepare(`SELECT COUNT(DISTINCT s.id) n FROM sales s JOIN transfer_steps t ON t.sale_id = s.id WHERE s.status <> 'anulada' AND s.date <= ? AND t.status IN ('pendiente','en_tramite')`).get(U.todayAR(-30)).n;
+      if (tr) alerts.push({ level: "media", text: `${tr} venta(s) con el trámite de transferencia sin terminar hace más de 30 días`, link: "#/operaciones?tab=ventas&transfer=1" });
+    }
+    if (ctx.can("settings")) {
+      const last = db.prepare("SELECT MAX(at) AS at FROM audit_log WHERE action = 'backup_full'").get().at;
+      const hasData = db.prepare("SELECT (SELECT COUNT(*) FROM vehicles WHERE is_demo = 0) + (SELECT COUNT(*) FROM customers WHERE is_demo = 0) AS n").get().n;
+      if (hasData && (!last || last < new Date(Date.now() - 30 * 86400000).toISOString()))
+        alerts.push({ level: "media", text: last ? `El último respaldo completo descargado tiene más de 30 días` : "Todavía no descargaste un respaldo completo (base, fotos y documentos)", link: "#/config?tab=respaldo" });
+    }
     if (out.tasks.overdue) alerts.push({ level: "media", text: `${out.tasks.overdue} tarea(s) vencida(s)`, link: "#/agenda" });
     if (out.leads.followups_due) alerts.push({ level: "media", text: `${out.leads.followups_due} seguimiento(s) para hoy o atrasados`, link: "#/consultas?followup=1" });
     if (incomplete) alerts.push({ level: "media", text: `${incomplete} publicación(es) incompleta(s)`, link: "#/stock?incomplete=1" });
+    const cold = H.coldVehicleIds(db).length;
+    if (cold) alerts.push({ level: "baja", text: `${cold} unidad(es) publicadas sin consultas en los últimos 15 días: revisá precio y fotos`, link: "#/stock?cold=1" });
     if (stale) alerts.push({ level: "baja", text: `${stale} unidad(es) con más de ${s.commercial.stale_days} días en stock`, link: "#/stock?stale=1" });
     if (out.installments?.due_soon.count) alerts.push({ level: "baja", text: `${out.installments.due_soon.count} cuota(s) vencen en ${s.commercial.installment_alert_days} días`, link: "#/cuotas?filter=proximas" });
     const docDays = s.commercial.doc_alert_days || 30;
@@ -714,7 +888,9 @@ module.exports = function register(app) {
     if (vtv) alerts.push({ level: "media", text: `${vtv} unidad(es) en stock con VTV vencida o por vencer en ${docDays} días`, link: "#/stock?docs=1" });
     const pend = db.prepare(`SELECT COUNT(*) n FROM vehicles WHERE deleted_at IS NULL AND docs_pending IS NOT NULL AND docs_pending <> '' AND status IN ('listo','publicado','reservado','vendido')`).get().n;
     if (pend) alerts.push({ level: "media", text: `${pend} unidad(es) a la venta o vendidas con documentación pendiente`, link: "#/stock?docs=1" });
-    out.docs_alerts = { vtv, pending: pend };
+    const inspDocs = [...H.docIssuesByVehicle(db).keys()].filter(id => stock.some(v => v.id === id)).length;
+    out.docs_alerts = { vtv, pending: pend, inspection: inspDocs };
+    if (inspDocs) alerts.push({ level: "media", text: `${inspDocs} unidad(es) en stock con documentación pendiente según la inspección`, link: "#/stock?docs=1" });
     const consExp = db.prepare("SELECT COUNT(*) n FROM vehicles WHERE origin = 'consignacion' AND deleted_at IS NULL AND consignment_until IS NOT NULL AND consignment_until <= ? AND status IN ('ingresado','revision','preparacion','listo','publicado')").get(U.todayAR(7)).n;
     if (consExp) alerts.push({ level: "media", text: `${consExp} consignación(es) vencen en 7 días o menos`, link: "#/stock?origin=consignacion" });
     // Unidades publicadas/listas que tienen clientes compatibles todavía sin oportunidad abierta
@@ -737,6 +913,42 @@ module.exports = function register(app) {
     out.alerts = alerts;
     out.recent = db.prepare(`SELECT at, user_name, entity, entity_id, action, summary FROM audit_log WHERE action NOT IN ('login') ${ctx.can("audit.read") ? "" : "AND entity IN ('vehicle','lead','customer')"} ORDER BY id DESC LIMIT 15`).all();
     out.agenda = db.prepare("SELECT t.id, t.title, t.type, t.due_at, t.priority, v.code AS vehicle_code, c.name AS customer_name FROM tasks t LEFT JOIN vehicles v ON v.id = t.vehicle_id LEFT JOIN customers c ON c.id = t.customer_id WHERE t.status IN ('pendiente','en_curso') AND t.due_at IS NOT NULL AND t.due_at <= ? ORDER BY t.due_at LIMIT 8").all(U.todayAR(1) + "T23:59");
+    // Rendimiento propio del período (para quien tiene consultas o ventas asignadas).
+    {
+      const uid = ctx.user.id; const hrs = s.commercial.lead_response_hours;
+      const leads = db.prepare("SELECT created_at, first_response_at, status FROM leads WHERE assigned_user_id = ? AND substr(created_at,1,10) BETWEEN ? AND ?").all(uid, from, to);
+      const answered = leads.filter(l => l.first_response_at);
+      const onTime = answered.filter(l => (Date.parse(l.first_response_at) - Date.parse(l.created_at)) <= hrs * 3600000).length;
+      const mySales = db.prepare("SELECT currency, final_price FROM sales WHERE seller_id = ? AND status <> 'anulada' AND date BETWEEN ? AND ?").all(uid, from, to);
+      const comm = F.expenseRows(db, "e.kind = 'comision' AND e.payee_user_id = ?", [uid]).map(e => ({ cur: e.currency, bal: U.r2(e.amount - e.paid) })).filter(e => e.bal > 0.009);
+      if (leads.length || mySales.length || comm.length || ctx.user.role === "vendedor")
+        out.me = { leads: leads.length, answered: answered.length, on_time_pct: answered.length ? Math.round(onTime / answered.length * 100) : null, response_hours: hrs,
+          sold: leads.filter(l => l.status === "vendido").length, sales: mySales.length,
+          sales_by_currency: mySales.reduce((a, x) => { a[x.currency] = U.r2((a[x.currency] || 0) + x.final_price); return a; }, {}),
+          commissions_pending: comm.reduce((a, x) => { a[x.cur] = U.r2((a[x.cur] || 0) + x.bal); return a; }, {}) };
+    }
+    // Próximos 7 días: todo lo que vence o hay que hacer, en una sola lista para la reunión diaria.
+    const wkTo = U.todayAR(6); const week = [];
+    const mine = ctx.user.role === "vendedor" ? " AND (t.assigned_user_id = ? OR t.assigned_user_id IS NULL OR t.created_by = ?)" : "";
+    for (const t of db.prepare(`SELECT t.id, t.title, t.type, t.due_at, t.priority, t.vehicle_id, t.customer_id, v.code AS vehicle_code, c.name AS customer_name, u.name AS assigned_name FROM tasks t
+      LEFT JOIN vehicles v ON v.id = t.vehicle_id LEFT JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assigned_user_id
+      WHERE t.status IN ('pendiente','en_curso') AND t.due_at IS NOT NULL AND substr(t.due_at,1,10) <= ?${mine} ORDER BY t.due_at LIMIT 60`).all(wkTo, ...(mine ? [ctx.user.id, ctx.user.id] : [])))
+      week.push({ date: t.due_at.slice(0, 10), time: t.due_at.length > 10 ? t.due_at.slice(11, 16) : null, kind: t.type === "entrega" ? "entrega" : "tarea", late: t.due_at.slice(0, 10) < today,
+        text: t.title, detail: [t.vehicle_code, t.customer_name, t.assigned_name].filter(Boolean).join(" · "), link: t.vehicle_id ? `#/vehiculo/${t.vehicle_id}/tareas` : t.customer_id ? `#/cliente/${t.customer_id}` : "#/agenda" });
+    if (ctx.can("deals.read")) for (const r0 of db.prepare("SELECT r.id, r.expires_at, r.vehicle_id, v.code, v.brand || ' ' || v.model AS title, c.name FROM reservations r JOIN vehicles v ON v.id = r.vehicle_id JOIN customers c ON c.id = r.customer_id WHERE r.status = 'activa' AND r.expires_at <= ?").all(wkTo))
+      week.push({ date: r0.expires_at, kind: "reserva", late: r0.expires_at < today, text: `Vence la reserva de ${r0.title} (${r0.code})`, detail: r0.name, link: "#/operaciones?tab=reservas" });
+    if (ctx.can("installments.read")) for (const i of db.prepare(`SELECT i.number, i.due_date, i.amount, p.currency, s.id AS sale_id, s.number AS sale_number, c.name,
+        (SELECT COALESCE(SUM(m.amount),0) FROM movements m WHERE m.installment_id = i.id AND m.voided_at IS NULL AND m.type='ingreso') AS paid
+        FROM installments i JOIN installment_plans p ON p.id = i.plan_id AND p.status = 'activo' JOIN sales s ON s.id = p.sale_id JOIN customers c ON c.id = s.customer_id
+        WHERE i.due_date BETWEEN ? AND ?`).all(today, wkTo)) {
+      if (i.amount - i.paid > 0.009) week.push({ date: i.due_date, kind: "cuota", late: false, text: `Cuota ${i.number} de ${i.name}: ${U.fmtMoney(U.r2(i.amount - i.paid), i.currency)}`, detail: i.sale_number, link: `#/venta/${i.sale_id}` });
+    }
+    for (const v of db.prepare(`SELECT id, code, brand, model, vtv_until FROM vehicles WHERE deleted_at IS NULL AND vtv_until BETWEEN ? AND ? AND status IN (${C.STOCK_STATUSES.map(() => "?").join(",")})`).all(today, wkTo, ...C.STOCK_STATUSES))
+      week.push({ date: v.vtv_until, kind: "vtv", late: false, text: `Vence la VTV de ${v.brand} ${v.model} (${v.code})`, link: `#/vehiculo/${v.id}` });
+    for (const v of db.prepare("SELECT id, code, brand, model, consignment_until FROM vehicles WHERE origin = 'consignacion' AND deleted_at IS NULL AND consignment_until BETWEEN ? AND ? AND status IN ('ingresado','revision','preparacion','listo','publicado')").all(today, wkTo))
+      week.push({ date: v.consignment_until, kind: "consignacion", late: false, text: `Vence la consignación de ${v.brand} ${v.model} (${v.code})`, link: `#/vehiculo/${v.id}` });
+    week.sort((a, b) => a.date.localeCompare(b.date) || (a.time || "99").localeCompare(b.time || "99"));
+    out.week = week.slice(0, 80);
     return out;
   });
 
@@ -766,7 +978,9 @@ module.exports = function register(app) {
           byBrand[s.brand] = (byBrand[s.brand] || 0) + 1; bySeller[s.seller_name || "—"] = (bySeller[s.seller_name || "—"] || 0) + 1;
         }
         const d = rows.filter(s => s.days_to_sell !== null);
-        summary = { by_currency: byCur, by_brand: byBrand, by_seller: bySeller, avg_days_to_sell: d.length ? Math.round(d.reduce((a, s) => a + s.days_to_sell, 0) / d.length) : null };
+        const sv = db.prepare("SELECT sv.score FROM surveys sv JOIN sales s ON s.id = sv.sale_id WHERE sv.answered_at IS NOT NULL AND s.date BETWEEN ? AND ? AND s.status <> 'anulada'").all(from, to).map(z => z.score);
+        const nps = sv.length ? Math.round((sv.filter(z => z >= 9).length - sv.filter(z => z <= 6).length) / sv.length * 100) : null;
+        summary = { surveys: { answered: sv.length, avg: sv.length ? U.r2(sv.reduce((a, z) => a + z, 0) / sv.length) : null, nps }, by_currency: byCur, by_brand: byBrand, by_seller: bySeller, avg_days_to_sell: d.length ? Math.round(d.reduce((a, s) => a + s.days_to_sell, 0) / d.length) : null };
         if (!fin) for (const c of Object.values(byCur)) delete c.margin;
         break;
       }
@@ -836,6 +1050,30 @@ module.exports = function register(app) {
         cols = [["category", "Categoría"], ["currency", "Moneda"], ["n", "Gastos"], ["units", "Unidades"], ["total", "Total"], ["per_unit", "Promedio por unidad"]];
         break;
       }
+      case "resultado": {
+        // Resultado de gestión por mes: ganancia de las ventas (precio − costo de la unidad, preparación, comisión y gastos de la operación)
+        // menos los gastos generales de la agencia. No es contabilidad oficial.
+        if (!fin) throw U.forbidden();
+        const EXCL = ["Transferencia interna", "Retiro de socios", "Aporte de socios", "Devolución a cliente"];
+        const months = {}; const cats = {}; let noCost = 0;
+        const key = (d, cur) => { const k = d.slice(0, 7) + "|" + cur; return months[k] = months[k] || { month: d.slice(0, 7), currency: cur, units: 0, revenue: 0, gross_margin: 0, general_costs: 0 }; };
+        for (const s of db.prepare("SELECT * FROM sales WHERE status <> 'anulada' AND date BETWEEN ? AND ?").all(from, to)) {
+          const m = key(s.date, s.currency); const e = F.saleSummary(db, s).economics;
+          m.units++; m.revenue = U.r2(m.revenue + s.final_price);
+          if (e.realized_margin === null) noCost++; else m.gross_margin = U.r2(m.gross_margin + e.realized_margin);
+        }
+        const addCost = (d, cur, cat, amt) => { const m = key(d, cur); m.general_costs = U.r2(m.general_costs + amt); const c = cats[cur] = cats[cur] || {}; c[cat] = U.r2((c[cat] || 0) + amt); };
+        for (const e of db.prepare("SELECT date, currency, category, amount FROM expenses WHERE kind = 'general' AND voided_at IS NULL AND date BETWEEN ? AND ?").all(from, to)) addCost(e.date, e.currency, e.category, e.amount);
+        for (const mv of db.prepare(`SELECT date, currency, category, amount FROM movements WHERE type = 'egreso' AND voided_at IS NULL AND expense_id IS NULL AND sale_id IS NULL AND vehicle_id IS NULL AND reservation_id IS NULL
+          AND category NOT IN (${EXCL.map(() => "?").join(",")}) AND date BETWEEN ? AND ?`).all(...EXCL, from, to)) addCost(mv.date, mv.currency, mv.category, mv.amount);
+        rows = Object.values(months).sort((a, b) => a.month.localeCompare(b.month) || a.currency.localeCompare(b.currency))
+          .map(m => ({ ...m, result: U.r2(m.gross_margin - m.general_costs), margin_pct: m.revenue ? U.r2(m.gross_margin / m.revenue * 100) : null }));
+        cols = [["month", "Mes"], ["currency", "Moneda"], ["units", "Unidades vendidas"], ["revenue", "Ventas"], ["gross_margin", "Ganancia de ventas"], ["margin_pct", "Margen %"], ["general_costs", "Gastos generales"], ["result", "Resultado"]];
+        const tot = {};
+        for (const m of rows) { const t = tot[m.currency] = tot[m.currency] || { units: 0, revenue: 0, gross_margin: 0, general_costs: 0, result: 0 }; for (const k of Object.keys(t)) t[k] = U.r2(t[k] + m[k]); }
+        summary = { totals: tot, cost_categories: cats, sales_without_cost: noCost, excluded_categories: EXCL };
+        break;
+      }
       default: throw U.notFound("Reporte inexistente");
     }
     if (q.format === "csv") {
@@ -870,20 +1108,37 @@ module.exports = function register(app) {
     } else if (!v || typeof v !== "object" || Array.isArray(v)) throw U.bad("Valor inválido");
     if (key === "commercial") {
       for (const [k, min, max] of [["reservation_days", 1, 90], ["stale_days", 7, 720], ["lead_response_hours", 1, 240], ["installment_alert_days", 1, 60], ["late_fee_pct_monthly", 0, 100], ["commission_default_pct", 0, 100], ["consignment_default_commission_pct", 0, 100]])
-        if (k in v) v[k] = U.num(v[k], { min, max, label: k }) ?? 0;
+        if (k in v) v[k] = U.num(v[k], { min, max, label: { reservation_days: "Días de vigencia de una reserva", stale_days: "Días de baja rotación", lead_response_hours: "Horas para responder una consulta", installment_alert_days: "Días de aviso de cuotas", late_fee_pct_monthly: "Recargo por mora", commission_default_pct: "Comisión predeterminada", consignment_default_commission_pct: "Comisión de consignación" }[k] || k }) ?? 0;
+      if ("lead_assignment" in v) v.lead_assignment = U.oneOf(v.lead_assignment, ["manual", "rotacion"], { label: "Asignación de consultas" });
       if ("commission_base" in v) v.commission_base = U.oneOf(v.commission_base, ["margen", "precio"], { label: "Base de comisión" });
       if ("default_currency" in v) v.default_currency = U.currency(v.default_currency);
       if ("postsale_days" in v) v.postsale_days = (Array.isArray(v.postsale_days) ? v.postsale_days : String(v.postsale_days).split(/[,;\s]+/)).map(Number).filter(n => Number.isInteger(n) && n > 0 && n <= 730).slice(0, 6);
       if ("consignment_conditions" in v) v.consignment_conditions = String(v.consignment_conditions || "").slice(0, 5000);
+      if ("sale_contract_clauses" in v) v.sale_contract_clauses = String(v.sale_contract_clauses || "").slice(0, 8000);
+      if ("financing_plans" in v) {
+        // Acepta líneas "Nombre; cuotas; coeficiente; anticipo mínimo %" o una lista de objetos. Coeficiente = cuota / monto financiado.
+        const raw = Array.isArray(v.financing_plans) ? v.financing_plans : String(v.financing_plans || "").split("\n").map(l => l.trim()).filter(Boolean);
+        v.financing_plans = raw.slice(0, 12).map((it, n) => {
+          const [name, months, coef, down] = typeof it === "string" ? it.split(";").map(z => z.trim()) : [it.name, it.months, it.coef, it.min_down_pct];
+          const line = `Plan ${n + 1}`;
+          const m = U.num(String(months).replace(",", "."), { int: true, min: 1, max: 120, required: true, label: `${line}: cuotas` });
+          const c = Number(String(coef ?? "").replace(",", ".").trim());
+          if (!Number.isFinite(c) || c <= 0 || c > 2) throw U.bad(`${line}: coeficiente inválido (ej: 0,1012)`);
+          const d = U.num(String(down ?? 0).replace(",", ".") || 0, { min: 0, max: 95, label: `${line}: anticipo mínimo %` }) || 0;
+          return { name: U.str(name, { max: 60, required: true, label: `${line}: nombre` }), months: m, coef: c, min_down_pct: d };
+        });
+      }
+      if ("financing_note" in v) v.financing_note = String(v.financing_note || "").slice(0, 500);
       if ("doc_alert_days" in v) v.doc_alert_days = U.num(v.doc_alert_days, { min: 1, max: 365, int: true, label: "Días de aviso de documentación" }) ?? 30;
     }
+    if (key === "site" && "price_drop_days" in v) v.price_drop_days = U.num(v.price_drop_days, { min: 1, max: 180, int: true, label: "Días que se muestra la rebaja" }) ?? 30;
     if (key === "messages") {
-      for (const k of Object.keys(v)) { if (!["saludo", "consulta", "unidad_nueva", "recordatorio_cuota", "portal", "reserva"].includes(k)) delete v[k]; else v[k] = String(v[k] || "").slice(0, 1000); }
+      for (const k of Object.keys(v)) { if (!["saludo", "consulta", "unidad_nueva", "baja_precio", "recordatorio_cuota", "portal", "reserva", "encuesta"].includes(k)) delete v[k]; else v[k] = String(v[k] || "").slice(0, 1000); }
     }
     if (key === "business") {
       if (v.whatsapp && !/^\+?\d[\d\s-]{7,}$/.test(v.whatsapp)) throw U.bad("WhatsApp: usá formato internacional, ej. +54 9 342 555 1234");
       if (v.email) v.email = U.email(v.email);
-      for (const k of ["instagram", "facebook", "maps_url", "site_url"]) if (v[k] && !/^https?:\/\//i.test(v[k])) throw U.bad(`${k}: debe ser un enlace completo (https://...)`);
+      for (const k of ["instagram", "facebook", "maps_url", "site_url"]) if (v[k] && !/^https?:\/\//i.test(v[k])) throw U.bad(`${{ instagram: "Instagram", facebook: "Facebook", maps_url: "Enlace del mapa", site_url: "Dirección del sitio" }[k]}: debe ser un enlace completo (https://...)`);
       for (const k of Object.keys(v)) if (typeof v[k] === "string") v[k] = v[k].slice(0, 2000);
     }
     const current = C.getSettings(ctx.db)[key];
@@ -941,6 +1196,53 @@ module.exports = function register(app) {
     ctx.res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename="lake-motors-respaldo-${U.todayAR()}.db"` });
     ctx.res.end(data);
   });
+  // Respaldo completo: base de datos + fotos + documentos en un .tar.gz (formato estándar, se abre con 7-Zip o tar).
+  function tarHeader(name, size, mtime) {
+    const h = Buffer.alloc(512);
+    const w = (str, off, len) => h.write(String(str).slice(0, len), off, len, "utf8");
+    const oct = (n, len) => n.toString(8).padStart(len - 1, "0") + "\0";
+    w(name, 0, 100); w(oct(0o644, 8), 100, 8); w(oct(0, 8), 108, 8); w(oct(0, 8), 116, 8);
+    w(oct(size, 12), 124, 12); w(oct(Math.floor(mtime / 1000), 12), 136, 12); w("        ", 148, 8); w("0", 156, 1);
+    w("ustar\0", 257, 6); w("00", 263, 2);
+    let sum = 0; for (const b of h) sum += b; w(sum.toString(8).padStart(6, "0") + "\0 ", 148, 8);
+    return h;
+  }
+  r("GET", "/api/backup/full", { perm: "settings" }, ctx => {
+    const zlib = require("zlib");
+    const tmp = path.join(os.tmpdir(), `respaldo-${Date.now()}.db`);
+    ctx.db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    const entries = [{ name: "autos-crm.db", file: tmp }];
+    for (const vis of ["public", "private"]) {
+      const dir = path.join(ctx.app.uploadDir, vis);
+      if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir)) entries.push({ name: `uploads/${vis}/${f}`, file: path.join(dir, f) });
+    }
+    audit(ctx, "settings", null, "backup_full", `Descarga de respaldo completo (base + ${entries.length - 1} archivos)`);
+    ctx.res.writeHead(200, { "Content-Type": "application/gzip", "Content-Disposition": `attachment; filename="lake-motors-respaldo-completo-${U.todayAR()}.tar.gz"` });
+    const gz = zlib.createGzip({ level: 6 }); gz.pipe(ctx.res);
+    (async () => {
+      try {
+        for (const e of entries) {
+          let st; try { st = fs.statSync(e.file); } catch { continue; }
+          if (!st.isFile()) continue;
+          gz.write(tarHeader(e.name, st.size, st.mtimeMs));
+          await new Promise((ok, fail) => { const rs = fs.createReadStream(e.file); rs.on("error", fail); rs.on("end", ok); rs.pipe(gz, { end: false }); });
+          const pad = (512 - (st.size % 512)) % 512; if (pad) gz.write(Buffer.alloc(pad));
+        }
+        gz.end(Buffer.alloc(1024));
+      } catch (err) { console.error("[respaldo completo]", err); gz.end(); }
+      finally { fs.unlink(tmp, () => {}); }
+    })();
+  });
+  // Respaldo automático diario en el volumen, con rotación (se conservan los últimos 14).
+  app.autoBackup = (keep = 14) => {
+    const dir = path.join(app.dataDir, "backups"); fs.mkdirSync(dir, { recursive: true });
+    const name = `auto-${U.todayAR()}.db`;
+    if (fs.existsSync(path.join(dir, name))) return null;
+    app.db.exec(`VACUUM INTO '${path.join(dir, name).replace(/'/g, "''")}'`);
+    const autos = fs.readdirSync(dir).filter(f => /^auto-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort();
+    for (const f of autos.slice(0, Math.max(0, autos.length - keep))) fs.unlinkSync(path.join(dir, f));
+    return name;
+  };
   r("GET", "/api/backup/legacy", { perm: "settings" }, ctx => {
     const row = ctx.db.prepare("SELECT data, updated_at FROM app_state WHERE id = 1").get();
     if (!row) throw U.notFound("No hay datos de la versión anterior");
@@ -1009,11 +1311,67 @@ module.exports = function register(app) {
     const open = ctx.db.prepare(`SELECT id FROM leads WHERE customer_id = ? AND COALESCE(vehicle_id,0) = ? AND status IN (${C.LEAD_OPEN.map(() => "?").join(",")})`).get(customerId, vehicle?.id || 0, ...C.LEAD_OPEN);
     let leadId = open?.id;
     if (!leadId) leadId = Number(ctx.db.prepare("INSERT INTO leads (customer_id, vehicle_id, source, status, message, assigned_user_id, created_at, updated_at) VALUES (?, ?, 'Sitio web', 'nueva', ?, ?, ?, ?)")
-      .run(customerId, vehicle?.id || null, message, vehicle?.assigned_user_id || null, now, now).lastInsertRowid);
+      .run(customerId, vehicle?.id || null, message, pickSeller(ctx.db, vehicle, customerId), now, now).lastInsertRowid);
     else ctx.db.prepare("UPDATE leads SET updated_at = ?, status = CASE WHEN status = 'descartado' THEN 'nueva' ELSE status END WHERE id = ?").run(now, leadId);
     ctx.db.prepare("INSERT INTO activities (customer_id, lead_id, vehicle_id, type, note, at) VALUES (?, ?, ?, 'otro', ?, ?)")
       .run(customerId, leadId, vehicle?.id || null, `Consulta desde el sitio web${vehicle ? " por " + H.vehicleTitle(vehicle) + " (" + vehicle.code + ")" : ""}: ${message || "(sin mensaje)"} — Tel: ${phone || "-"} Email: ${email || "-"}`, now);
     audit(sysCtx, "lead", leadId, "create", `Consulta web de ${name}${vehicle ? " por " + vehicle.code : ""}`);
+    return { ok: true };
+  }));
+
+  // Asignación de consultas que llegan sin vendedor: 1) vendedor de la unidad, 2) vendedor que ya atiende al cliente,
+  // 3) si está activada la rotación, el vendedor activo que hace más tiempo no recibe una consulta.
+  function pickSeller(db, vehicle, customerId) {
+    if (vehicle?.assigned_user_id) return vehicle.assigned_user_id;
+    const c = db.prepare("SELECT c.assigned_user_id FROM customers c JOIN users u ON u.id = c.assigned_user_id AND u.active = 1 WHERE c.id = ?").get(customerId);
+    if (c?.assigned_user_id) return c.assigned_user_id;
+    if (C.getSettings(db).commercial.lead_assignment !== "rotacion") return null;
+    const u = db.prepare(`SELECT u.id, (SELECT MAX(l.created_at) FROM leads l WHERE l.assigned_user_id = u.id) AS last FROM users u WHERE u.active = 1 AND u.role = 'vendedor' ORDER BY last IS NOT NULL, last, u.id LIMIT 1`).get();
+    return u ? u.id : null;
+  }
+  app.pickSeller = pickSeller;
+  // Pedido de tasación desde el sitio ("Vendé o entregá tu usado"): crea cliente, tasación pendiente, oportunidad y fotos privadas.
+  r("POST", "/api/public/appraisal", { public: true, rate: 6, bodyLimit: 9 * 1048576 }, ctx => tx(ctx.db, () => {
+    const b = ctx.body;
+    if (b.website) return { ok: true }; // honeypot
+    if (C.getSettings(ctx.db).site.show_tradein === false) throw U.bad("La tasación online no está disponible.");
+    const name = U.str(b.name, { max: 120, required: true, label: "Nombre" });
+    const phone = U.phone(b.phone); const email = U.email(b.email);
+    if (!phone && !email) throw U.bad("Dejanos un teléfono o un email para responderte");
+    const brand = U.str(b.brand, { max: 60, required: true, label: "Marca" }), model = U.str(b.model, { max: 80, required: true, label: "Modelo" });
+    const version = U.str(b.version, { max: 120 });
+    const year = U.num(b.year, { int: true, min: 1950, max: new Date().getFullYear() + 1, required: true, label: "Año" });
+    const km = U.num(b.km, { int: true, min: 0, max: 2000000, required: true, label: "Kilómetros" });
+    const plate = U.plate(b.plate);
+    const intent = U.oneOf(b.intent, ["vender", "parte_de_pago"], { fallback: "vender" });
+    const notes = U.str(b.notes, { max: 2000 });
+    const photos = Array.isArray(b.photos) ? b.photos.slice(0, 6) : [];
+    let target = null;
+    if (b.vehicle_slug) target = ctx.db.prepare("SELECT * FROM vehicles WHERE slug = ? AND deleted_at IS NULL").get(String(b.vehicle_slug));
+    const sysCtx = { ...ctx, user: null };
+    const title = [brand, model, version, year].filter(Boolean).join(" ");
+    let customerId = H.findDuplicateCustomer(ctx.db, { phone, email, doc_number: null })?.id;
+    if (!customerId) customerId = H.upsertCustomer(sysCtx, { name, phone, email, source: "Sitio web" }, { allowDuplicate: true });
+    const now = U.nowIso();
+    const intentLabel = intent === "parte_de_pago" ? "Entregarlo como parte de pago" : "Vender";
+    const cond = [`Pedido desde el sitio web. Quiere: ${intentLabel}${target ? ` (le interesa ${H.vehicleTitle(target)}, ${target.code})` : ""}.`, notes ? `Comentarios del cliente: ${notes}` : ""].filter(Boolean).join("\n");
+    const appId = Number(ctx.db.prepare(`INSERT INTO appraisals (customer_id, brand, model, version, year, km, plate, condition_notes, currency, status, user_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', NULL, ?, ?)`).run(customerId, brand, model, version, year, km, plate, cond, C.getSettings(ctx.db).commercial.default_currency || "ARS", now, now).lastInsertRowid);
+    let stored = 0;
+    for (const p of photos) {
+      if (!p || typeof p.data !== "string") continue;
+      H.storeFile(sysCtx, { owner_type: "appraisal", owner_id: appId, kind: "photo", category: "Tasación web", visibility: "private", dataUrl: p.data, thumbUrl: p.thumb, original_name: `foto-${stored + 1}` });
+      stored++;
+    }
+    const message = `Pedido de tasación: ${title}, ${km.toLocaleString("es-AR")} km. ${intentLabel}.${notes ? " " + notes : ""}`;
+    const seller = pickSeller(ctx.db, target, customerId);
+    const leadId = Number(ctx.db.prepare("INSERT INTO leads (customer_id, vehicle_id, source, status, message, assigned_user_id, created_at, updated_at) VALUES (?, ?, 'Tasación web', 'nueva', ?, ?, ?, ?)")
+      .run(customerId, target?.id || null, message.slice(0, 2000), seller, now, now).lastInsertRowid);
+    ctx.db.prepare("INSERT INTO activities (customer_id, lead_id, vehicle_id, type, note, at) VALUES (?, ?, ?, 'otro', ?, ?)")
+      .run(customerId, leadId, target?.id || null, `${message} — Tel: ${phone || "-"} Email: ${email || "-"}${stored ? ` — ${stored} foto(s) en la tasación #${appId}` : ""}`, now);
+    ctx.db.prepare("INSERT INTO tasks (title, type, priority, due_at, assigned_user_id, customer_id, lead_id, created_at, updated_at) VALUES (?, 'llamada', 'alta', ?, ?, ?, ?, ?, ?)")
+      .run(`Responder pedido de tasación: ${title} (${name})`.slice(0, 200), U.nowLocal(), seller, customerId, leadId, now, now);
+    audit(sysCtx, "appraisal", appId, "create", `Pedido de tasación web de ${name}: ${title}`);
     return { ok: true };
   }));
 
@@ -1063,11 +1421,19 @@ module.exports = function register(app) {
       const v = db.prepare("SELECT brand, model, version, year, plate FROM vehicles WHERE id = ?").get(s.vehicle_id);
       out.sales.push({ number: s.number, date: s.date, status: s.status, vehicle: `${H.vehicleTitle(v)}${v.year ? " " + v.year : ""}`, plate: v.plate, currency: s.currency,
         final_price: s.final_price, interest: sum.interest, trade_in: sum.trade_in, collected: sum.collected, balance: sum.balance,
+        transfer: app.transferSteps(db, s.id).map(t => ({ title: t.title, status: t.status, status_label: t.status_label, done_at: t.done_at })),
         installments: sum.plan ? sum.plan.installments.map(i => ({ number: i.number, count: sum.plan.count, due_date: i.due_date, amount: i.amount, paid: i.paid, balance: i.balance, status: i.status })) : [] });
       out.totals[s.currency] = U.r2((out.totals[s.currency] || 0) + sum.balance);
     }
     out.payments = db.prepare(`SELECT m.date, m.concept, m.amount, m.currency, m.method, m.type, s.number AS sale_number FROM movements m LEFT JOIN sales s ON s.id = m.sale_id
       WHERE m.customer_id = ? AND m.voided_at IS NULL AND m.category IN ('Seña','Cobro de venta','Cobro de cuota','Devolución de seña','Devolución a cliente') ORDER BY m.date DESC, m.id DESC`).all(customerId);
+    // Unidades que el cliente dejó en consignación: estado y liquidación (sin datos internos de la agencia).
+    out.consignments = db.prepare("SELECT id, brand, model, version, year, status, origin, currency, list_price, consignment_until FROM vehicles WHERE owner_customer_id = ? AND origin = 'consignacion' AND deleted_at IS NULL ORDER BY id DESC").all(customerId).map(v => {
+      const liq = F.expenseRows(db, "e.kind = 'liquidacion_consignacion' AND e.vehicle_id = ? AND e.payee_customer_id = ?", [v.id, customerId])[0];
+      return { vehicle: `${H.vehicleTitle(v)}${v.year ? " " + v.year : ""}`, status: v.status, status_label: { reservado: "Reservada", vendido: "Vendida", entregado: "Vendida y entregada", publicado: "Publicada", retirado: "Retirada" }[v.status] || "En preparación",
+        list_price: ["publicado", "reservado"].includes(v.status) ? v.list_price : null, currency: v.currency, until: v.consignment_until,
+        liquidation: liq ? { amount: U.r2(liq.amount), paid: U.r2(liq.paid), balance: U.r2(liq.amount - liq.paid), currency: liq.currency } : null };
+    });
     out.reservations = db.prepare("SELECT r.date, r.expires_at, r.deposit_amount, r.currency, r.status, v.brand || ' ' || v.model AS vehicle FROM reservations r JOIN vehicles v ON v.id = r.vehicle_id WHERE r.customer_id = ? AND r.status IN ('activa','vencida')").all(customerId);
     return out;
   };

@@ -149,7 +149,8 @@ function loadInner(ctx, before) {
   const s1 = db.prepare("SELECT * FROM sales WHERE id = ?").get(sale.id);
   call("POST", `/api/sales/${sale.id}/plan`, { count: 4, first_due: d(-10), frequency_months: 1, terms: "Cuotas fijas sin interés (DEMO)" });
   call("POST", `/api/sales/${sale.id}/payments`, { amount: 1000000, method: "Transferencia", account_id: accARS, date: d(-9) });
-  call("POST", `/api/sales/${sale.id}/deliver`, { delivered_at: d(-18) + "T17:30" });
+  call("POST", `/api/sales/${sale.id}/deliver`, { delivered_at: d(-18) + "T17:30",
+    done_task_ids: db.prepare("SELECT id FROM tasks WHERE sale_id = ? AND type = 'entrega'").all(sale.id).map(t => t.id) });
   void s1;
 
   // Movimientos generales
@@ -186,6 +187,7 @@ function clear(ctx) {
     if (real) throw U.bad("Hay operaciones reales vinculadas a datos de demostración. Revisalas antes de eliminar la demo.");
     const files = db.prepare(`SELECT * FROM files WHERE (owner_type = 'vehicle' AND owner_id IN (${inList(vids)})) OR (owner_type = 'customer' AND owner_id IN (${inList(cids)})) OR (owner_type = 'sale' AND owner_id IN (${inList(sids)}))`).all();
     db.exec(`
+      DELETE FROM receipts WHERE movement_id IN (SELECT id FROM movements WHERE is_demo = 1 OR sale_id IN (${inList(sids)}) OR vehicle_id IN (${inList(vids)}) OR customer_id IN (${inList(cids)}));
       DELETE FROM movements WHERE is_demo = 1 OR sale_id IN (${inList(sids)}) OR vehicle_id IN (${inList(vids)}) OR customer_id IN (${inList(cids)});
       DELETE FROM installments WHERE plan_id IN (SELECT id FROM installment_plans WHERE sale_id IN (${inList(sids)}));
       DELETE FROM installment_plans WHERE sale_id IN (${inList(sids)});
@@ -194,6 +196,8 @@ function clear(ctx) {
       DELETE FROM activities WHERE customer_id IN (${inList(cids)}) OR vehicle_id IN (${inList(vids)});
       UPDATE sales SET reservation_id = NULL, trade_in_vehicle_id = NULL WHERE id IN (${inList(sids)});
       DELETE FROM reservations WHERE is_demo = 1 OR vehicle_id IN (${inList(vids)});
+      DELETE FROM transfer_steps WHERE sale_id IN (${inList(sids)});
+      DELETE FROM surveys WHERE sale_id IN (${inList(sids)});
       DELETE FROM sales WHERE id IN (${inList(sids)});
       DELETE FROM activities WHERE lead_id IN (SELECT id FROM leads WHERE is_demo = 1 OR customer_id IN (${inList(cids)}));
       DELETE FROM leads WHERE is_demo = 1 OR customer_id IN (${inList(cids)});

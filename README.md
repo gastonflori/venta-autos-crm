@@ -2,11 +2,11 @@
 
 Sistema completo para una agencia de autos en Argentina. Tiene tres partes:
 
-- **Sitio público** (`/`): catálogo con filtros, ficha de cada unidad, consultas por formulario y WhatsApp, y SEO.
-- **Portal de clientes** (`/mi-cuenta`): cada cliente ve su cuenta corriente, sus cuotas y su historial de pagos.
-- **Panel interno** (`/panel`): stock, ingreso e inspección, fotos y documentos, gastos, consultas, clientes, reservas, ventas, cuotas, caja, proveedores, reportes, auditoría y configuración.
+- **Sitio público** (`/`): catálogo con filtros y páginas por marca, ficha de cada unidad (bajas de precio, simulador de cuotas configurable, VTV), favoritos y comparador, consultas por formulario y WhatsApp, "Vendé tu auto" con fotos, encuesta posventa y SEO.
+- **Portal de clientes** (`/mi-cuenta`): cada cliente ve su cuenta corriente, cuotas, historial de pagos, avance del trámite de transferencia y, si es consignante, el estado y la liquidación de su unidad.
+- **Panel interno** (`/panel`, instalable en el celular): stock y tablero de preparación, ingreso e inspección, fotos y documentos, gastos, consultas con reparto automático, clientes con detección de duplicados, reservas, ventas, boleto, transferencia, entregas, cuotas con recordatorios, recibos numerados, caja y arqueos, proveedores con cuenta corriente, tasaciones, reportes (incluido resultado mensual y NPS), agenda con calendario .ics, auditoría, ayuda y configuración.
 
-Stack: Node.js 22 sin dependencias externas, SQLite (`node:sqlite`) y archivos en disco. Se despliega en Railway con un volumen persistente.
+Stack: Node.js 22 con una sola dependencia (`qrcode-generator`), SQLite (`node:sqlite`) y archivos en disco. Se despliega en Railway con un volumen persistente.
 
 ## Uso local
 
@@ -47,10 +47,11 @@ Para cargar datos de prueba: **Configuración → Datos de demostración**. Todo
 ## Respaldo y recuperación
 
 1. Respaldos automáticos antes de cada migración, en `/data/backups/pre-migracion-*.db`.
-2. Manual: *Configuración → Respaldo* (descarga `.db` o crea una copia en el servidor), o `npm run backup`.
-3. Fotos y documentos: respaldar el volumen completo desde Railway (servicio → *Backups*).
-4. Para restaurar: detener el servicio, reemplazar `/data/autos-crm.db` por la copia y volver a iniciarlo.
-5. Los datos de la versión anterior (JSON único) quedan intactos en la tabla `app_state` y se descargan desde *Configuración → Respaldo*.
+2. Respaldo automático diario de la base en `/data/backups/auto-AAAA-MM-DD.db` (se conservan los últimos 14).
+3. Respaldo completo descargable: *Configuración → Respaldo → Descargar respaldo completo* (`.tar.gz` con `autos-crm.db` y `uploads/` con fotos y documentos). El inicio avisa si pasaron más de 30 días sin descargarlo. Es la copia fuera de Railway.
+4. También: solo la base (`.db`), copia en el servidor o `npm run backup`.
+5. Para restaurar: detener el servicio, reemplazar `/data/autos-crm.db` y `/data/uploads` por los del respaldo y volver a iniciarlo.
+6. Los datos de la versión anterior (JSON único) quedan intactos en la tabla `app_state` y se descargan desde *Configuración → Respaldo*.
 
 ## Estado de las integraciones
 

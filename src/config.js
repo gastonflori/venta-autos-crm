@@ -133,9 +133,14 @@ const DEFAULT_SETTINGS = {
     whatsapp_message: "Hola, quiero consultar por el {vehiculo} ({link})",
     show_reserved: true,
     show_vtv: true,
+    show_price_drop: true,
+    show_tradein: true,
+    price_drop_days: 30,
     footer_note: "Las imágenes y datos son orientativos. Precios sujetos a confirmación."
   },
   commercial: {
+    financing_plans: [],
+    financing_note: "Valores orientativos sujetos a aprobación crediticia y a las condiciones vigentes al momento de la operación.",
     default_currency: "ARS",
     reservation_days: 3,
     stale_days: 60,
@@ -146,6 +151,8 @@ const DEFAULT_SETTINGS = {
     commission_default_pct: 0,
     postsale_days: [7, 30],
     consignment_conditions: "",
+    sale_contract_clauses: "",
+    lead_assignment: "manual",
     doc_alert_days: 30,
     consignment_default_commission_pct: 0,
     locations: ["Salón", "Depósito", "Taller"]
@@ -157,11 +164,14 @@ const DEFAULT_SETTINGS = {
     lead_sources: ["Sitio web", "WhatsApp", "Instagram", "Facebook", "MercadoLibre", "Salón", "Referido", "Teléfono", "Otro"],
     lost_reasons: ["Precio", "Compró en otro lado", "Sin financiación", "No responde", "Cambió de idea", "Otro"],
     features: ["Aire acondicionado", "Dirección asistida", "Levantavidrios eléctricos", "Cierre centralizado", "ABS", "Airbags frontales", "Airbags laterales", "Control de estabilidad", "Cámara de retroceso", "Sensores de estacionamiento", "Pantalla multimedia", "Apple CarPlay / Android Auto", "Bluetooth", "Llantas de aleación", "Techo solar", "Tapizado de cuero", "Climatizador automático", "Control crucero", "Faros LED", "4x4"],
+    transfer_steps: ["Informe de dominio", "Libre deuda de patentes", "Libre deuda de infracciones", "Verificación policial", "Formulario 08 firmado y certificado", "Presentación en el registro", "Título y cédula a nombre del comprador"],
     delivery_checklist: ["Saldo cancelado o plan de pagos firmado", "Documentación de transferencia preparada", "Unidad lavada y revisada", "Entrega de llaves y duplicados", "Entrega de manual y documentación", "Constancia de entrega firmada"]
   },
   messages: {
     saludo: "Hola {nombre}, te escribo de {agencia}.",
     consulta: "Hola {nombre}! Te escribo de {agencia} por tu consulta sobre el {vehiculo}. ¿Seguís interesado/a?",
+    baja_precio: "Hola {nombre}! Te escribo de {agencia}: el {vehiculo} que te interesaba bajó de precio, ahora está {precio}. Mirá fotos y datos acá: {link}",
+    encuesta: "Hola {nombre}! Gracias por tu compra en {agencia}. ¿Nos ayudás con una pregunta rápida sobre tu experiencia? {link}",
     unidad_nueva: "Hola {nombre}! Te escribo de {agencia}: ingresó un {vehiculo} que puede interesarte. Mirá fotos y datos acá: {link}",
     recordatorio_cuota: "Hola {nombre}, te recordamos desde {agencia}: {detalle}. Total {total}. Cualquier consulta, escribinos. ¡Gracias!",
     reserva: "Hola {nombre}, te recordamos que la reserva del {vehiculo} vence el {detalle}. ¿Avanzamos con la operación o necesitás más tiempo?",

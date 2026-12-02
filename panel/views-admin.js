@@ -22,7 +22,7 @@
     const today = L.today();
     const groups = st === "abiertas" ? [["Vencidas", d.rows.filter(t => t.due_at && t.due_at.slice(0, 10) < today)], ["Hoy", d.rows.filter(t => t.due_at && t.due_at.slice(0, 10) === today)],
       ["Próximas", d.rows.filter(t => t.due_at && t.due_at.slice(0, 10) > today)], ["Sin fecha", d.rows.filter(t => !t.due_at)]] : [["", d.rows]];
-    return `<div class="page wide"><div class="page-head"><h1>Agenda y tareas</h1><button class="btn" data-new>+ Tarea o cita</button></div>${atabs}
+    return `<div class="page wide"><div class="page-head"><h1>Agenda y tareas</h1><div class="actions"><button class="btn ghost" data-cal>📅 Ver en mi calendario</button><button class="btn" data-new>+ Tarea o cita</button></div></div>${atabs}
       <div class="chips">${[["abiertas", "Pendientes"], ["hecha", "Hechas"], ["todas", "Todas"]].map(([k, l]) => `<button class="chip ${st === k ? "on" : ""}" data-st="${k}">${l}</button>`).join("")}
         <button class="chip ${r.q.mine ? "on" : ""}" data-mine>Solo mías</button>
         <select id="ty" aria-label="Tipo"><option value="">Todos los tipos</option>${[["prueba_manejo", "Pruebas de manejo"], ["visita", "Visitas"], ["preparacion", "Preparación"], ["entrega", "Entregas"], ["llamada", "Llamadas"], ["documentacion", "Documentación"], ["posventa", "Posventa"]].map(([k, l]) => `<option value="${k}" ${r.q.type === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
@@ -37,6 +37,16 @@
       return;
     }
     $("[data-new]", m).addEventListener("click", () => L.actions.newTask());
+    $("[data-cal]", m)?.addEventListener("click", async () => {
+      if (!await L.confirm("Se genera un enlace privado para suscribirte desde Google Calendar o el calendario del celular, con tus tareas, entregas, pruebas de manejo y vencimientos de reservas. Si ya tenías uno, el anterior deja de funcionar.", { ok: "Generar enlace" })) return;
+      try {
+        const r0 = await L.post("/api/me/calendar"); const url = location.origin + r0.path; const wc = url.replace(/^https?:/, "webcal:");
+        L.modal({ title: "Tu calendario", body: `<p>Copiá este enlace y agregalo como calendario por URL. Es personal: no lo compartas.</p><input class="cal-url" readonly value="${x(url)}" aria-label="Enlace del calendario">
+          <ol class="small"><li><b>Google Calendar</b> (desde la computadora): Otros calendarios → + → Desde URL → pegá el enlace.</li><li><b>iPhone</b>: tocá "Abrir en el calendario".</li><li>Los cambios aparecen según la frecuencia de actualización de cada calendario (Google tarda algunas horas).</li></ol>`,
+          actions: `<a class="btn ghost" href="${x(wc)}">Abrir en el calendario</a><button class="btn" data-copy-cal>Copiar enlace</button>`,
+          onOpen: mo => $("[data-copy-cal]", mo).addEventListener("click", () => { const i = $(".cal-url", mo); i.select(); (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => L.toast("Enlace copiado"), () => { document.execCommand("copy"); L.toast("Enlace copiado"); }); }) });
+      } catch (e) { L.fail(e); }
+    });
     $$("[data-st]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: b.dataset.st })));
     $("[data-mine]", m).addEventListener("click", () => L.setQuery({ mine: r.q.mine ? "" : "1" }));
     $("#ty", m).addEventListener("change", e => L.setQuery({ type: e.target.value }));
@@ -44,12 +54,15 @@
   };
 
   // ---------- Tasaciones ----------
-  L.views.tasaciones = async () => {
+  L.views.tasaciones = async r => {
     const d = await L.get("/api/appraisals"); L._apps = d.rows;
+    const web = r && r.q.web === "1"; const pendWeb = d.rows.filter(a => a.from_web && a.status === "pendiente").length;
+    if (web) d.rows = d.rows.filter(a => a.from_web && a.status === "pendiente");
     return `<div class="page wide"><div class="page-head"><h1>Tasaciones</h1><button class="btn" data-new>+ Nueva tasación</button></div>
       <p class="muted small">Registrá las tasaciones de usados (compras o tomas en parte de pago). Los valores de mercado se cargan a mano: no hay consulta automática a guías de precios.</p>
-      ${L.table(d.rows, [{ l: "Fecha", f: a => date(a.created_at) }, { l: "Vehículo", f: a => `<strong>${x(a.brand)} ${x(a.model)}</strong> ${x(a.version || "")} ${a.year || ""}${L.demo(a)}<br><small>${a.km !== null ? L.num(a.km) + " km" : ""} ${x(a.plate || "")}</small>` },
-        { l: "Cliente", f: a => a.customer_id ? `<a href="#/cliente/${a.customer_id}">${x(a.customer_name)}</a>` : "—" }, { l: "Mercado", cls: "r", f: a => money(a.market_value, a.currency) }, { l: "Ofrecido", cls: "r", f: a => money(a.offered_value, a.currency) },
+      <div class="chips"><a class="chip ${web ? "" : "on"}" href="#/tasaciones">Todas</a><a class="chip ${web ? "on" : ""}" href="#/tasaciones?web=1">Pedidos web sin responder${pendWeb ? ` (${pendWeb})` : ""}</a></div>
+      ${L.table(d.rows, [{ l: "Fecha", f: a => date(a.created_at) }, { l: "Vehículo", f: a => `<strong>${x(a.brand)} ${x(a.model)}</strong> ${x(a.version || "")} ${a.year || ""}${L.demo(a)} ${a.from_web ? L.badge("Pedido web", "blue") : ""}<br><small>${a.km !== null ? L.num(a.km) + " km" : ""} ${x(a.plate || "")}</small>${a.photos?.length ? `<div class="app-ph">${a.photos.map(p => `<a href="${x(p.url)}" target="_blank" rel="noopener"><img src="${x(p.thumb)}" alt="Foto" loading="lazy"></a>`).join("")}</div>` : ""}${a.from_web && a.condition_notes ? `<br><small class="muted">${x(a.condition_notes).replace(/\n/g, "<br>")}</small>` : ""}` },
+        { l: "Cliente", f: a => a.customer_id ? `<a href="#/cliente/${a.customer_id}">${x(a.customer_name)}</a>${a.customer_phone ? `<br><a class="btn small wa" target="_blank" rel="noopener" href="${x(L.waUrl(a.customer_phone, `Hola ${L.first(a.customer_name)}! Te escribo de ${L.meta.settings.business.name} por la tasación de tu ${a.brand} ${a.model} ${a.year || ""}.`.trim()))}">WhatsApp</a>` : ""}` : "—" }, { l: "Mercado", cls: "r", f: a => money(a.market_value, a.currency) }, { l: "Ofrecido", cls: "r", f: a => money(a.offered_value, a.currency) },
         { l: "Venta esperada", cls: "r", f: a => money(a.expected_list_price, a.currency) }, { l: "Margen esperado", cls: "r", f: a => a.expected_list_price && a.offered_value ? money(a.expected_list_price - a.offered_value - (a.estimated_costs || 0), a.currency) : "—" },
         { l: "Estado", f: a => L.badge(a.status) + (a.vehicle_code ? `<br><a href="#/vehiculo/${a.vehicle_id}">${x(a.vehicle_code)}</a>` : "") },
         { l: "", f: a => a.status !== "convertida" ? `<button class="link small" data-edit="${a.id}">Editar</button> ${L.can("vehicles.write") && ["aceptada", "ofertada"].includes(a.status) ? `<button class="btn small" data-convert="${a.id}">Ingresar a stock</button>` : ""}` : "" }], { empty: "Sin tasaciones." })}</div>`;
@@ -67,13 +80,13 @@
     $("[data-new]", m).addEventListener("click", () => appForm());
     $$("[data-edit]", m).forEach(b => b.addEventListener("click", () => appForm(L._apps.find(a => a.id === Number(b.dataset.edit)))));
     $$("[data-convert]", m).forEach(b => b.addEventListener("click", async () => {
-      if (!await L.confirm("Se creará la unidad en stock como compra propia, con el valor ofrecido como costo de adquisición. (Si la recibís como parte de pago de una venta, cargala desde la venta.)", { ok: "Ingresar a stock" })) return;
+      if (!await L.confirm("Se creará la unidad en stock como compra propia, con el valor ofrecido como costo de adquisición. Las fotos que mandó el cliente pasan a la unidad como fotos internas. (Si la recibís como parte de pago de una venta, cargala desde la venta.)", { ok: "Ingresar a stock" })) return;
       try { const r = await L.post(`/api/appraisals/${b.dataset.convert}/convert`); L.toast("Unidad ingresada"); location.hash = "#/vehiculo/" + r.vehicle_id; } catch (e) { L.fail(e); }
     }));
   };
 
   // ---------- Reportes ----------
-  const REPORTS = [["ventas", "Ventas"], ["stock", "Stock y rotación"], ["caja", "Ingresos y egresos", "cash.read"], ["consultas", "Consultas y conversión"], ["comisiones", "Comisiones", "reports.financial"], ["preparacion", "Costos de preparación", "reports.financial"]];
+  const REPORTS = [["ventas", "Ventas"], ["stock", "Stock y rotación"], ["caja", "Ingresos y egresos", "cash.read"], ["consultas", "Consultas y conversión"], ["comisiones", "Comisiones", "reports.financial"], ["preparacion", "Costos de preparación", "reports.financial"], ["resultado", "Resultado mensual", "reports.financial"]];
   L.views.reportes = async r => {
     const name = r.q.r || "ventas";
     const from = r.q.from || L.today().slice(0, 5) + "01-01", to = r.q.to || L.today();
@@ -81,7 +94,8 @@
     const s = d.summary || {};
     let sum = "";
     if (name === "ventas") sum = `<div class="kpis sm">${Object.entries(s.by_currency || {}).map(([c, v]) => `<div class="kpi"><span>Ventas ${c}</span><strong>${v.count}</strong></div><div class="kpi"><span>Venta acordada</span><strong>${money(v.agreed, c)}</strong></div><div class="kpi"><span>Cobrado</span><strong>${money(v.collected, c)}</strong></div><div class="kpi"><span>Saldo</span><strong>${money(v.balance, c)}</strong></div>${v.margin !== undefined ? `<div class="kpi"><span>Ganancia</span><strong>${money(v.margin, c)}</strong></div>` : ""}`).join("")}
-        <div class="kpi"><span>Días promedio en stock</span><strong>${s.avg_days_to_sell ?? "—"}</strong></div></div>
+        <div class="kpi"><span>Días promedio en stock</span><strong>${s.avg_days_to_sell ?? "—"}</strong></div>
+        <div class="kpi"><span>Satisfacción (NPS)</span><strong>${s.surveys?.nps ?? "—"}</strong>${s.surveys?.answered ? `<small>${s.surveys.answered} respuesta(s) · promedio ${s.surveys.avg}/10</small>` : "<small>Sin encuestas respondidas</small>"}</div></div>
         <div class="cols2"><div class="card"><h3>Por marca</h3>${bars(s.by_brand)}</div><div class="card"><h3>Por vendedor</h3>${bars(s.by_seller)}</div></div>`;
     if (name === "stock") sum = `<div class="kpis sm"><div class="kpi"><span>Unidades en stock</span><strong>${s.units}</strong></div><div class="kpi"><span>Días promedio</span><strong>${s.avg_days ?? "—"}</strong></div><div class="kpi"><span>Baja rotación</span><strong>${s.stale}</strong></div>${s.investment ? `<div class="kpi"><span>Inversión inmovilizada</span><strong>${L.moneyMap(s.investment)}</strong></div>` : ""}</div>`;
     if (name === "caja") sum = `<div class="kpis sm">${Object.entries(s).map(([c, v]) => `<div class="kpi"><span>Ingresos ${c}</span><strong class="ok-t">${money(v.ingresos, c)}</strong></div><div class="kpi"><span>Egresos ${c}</span><strong class="neg">${money(v.egresos, c)}</strong></div><div class="kpi"><span>Neto ${c}</span><strong>${money(v.neto, c)}</strong></div>`).join("")}</div>`;
@@ -89,17 +103,21 @@
       <div class="cols2"><div class="card"><h3>Embudo</h3>${bars({ Consultas: s.total, Visitas: s.visits, Reservas: s.reservations, Ventas: s.sales })}
         <p class="muted small">Días promedio hasta la venta: <b>${s.avg_days_to_sale ?? "—"}</b> · hasta el descarte: <b>${s.avg_days_to_discard ?? "—"}</b></p></div><div class="card"><h3>Motivos de descarte</h3>${bars(s.lost_reasons)}</div></div>
       <div class="card"><h3>Rendimiento por vendedor</h3>${L.table(Object.entries(s.by_seller || {}).map(([k, v]) => ({ k, ...v })), [{ l: "Vendedor", k: "k" }, { l: "Consultas", cls: "r", k: "total" }, { l: "Ventas", cls: "r", k: "vendidas" }, { l: "Conversión", cls: "r", f: z => z.conversion + "%" }, { l: "Respuesta promedio", cls: "r", f: z => z.respuesta_horas !== null ? z.respuesta_horas + " h" : "—" }], { empty: "Sin consultas en el período." })}</div>`;
-    const fmtCell = (row, c) => { const v = row[c[0]]; if (typeof v === "number" && row.currency && /price|total|amount|cost|margin|investment|preparation|collected|balance|paid|per_unit/i.test(c[0])) return money(v, row.currency);
-      if (typeof v === "number" && c[0] === "conversion") return v + "%"; if (/date/.test(c[0])) return date(v); return x(v ?? "—"); };
+    if (name === "resultado") sum = `<div class="kpis sm">${Object.entries(s.totals || {}).map(([c, v]) => `<div class="kpi"><span>Ventas ${c}</span><strong>${money(v.revenue, c)}</strong></div><div class="kpi"><span>Ganancia de ventas</span><strong>${money(v.gross_margin, c)}</strong></div><div class="kpi"><span>Gastos generales</span><strong class="neg">${money(v.general_costs, c)}</strong></div><div class="kpi"><span>Resultado ${c}</span><strong class="${v.result < 0 ? "neg" : "ok-t"}">${money(v.result, c)}</strong></div>`).join("") || `<p class="muted">Sin ventas ni gastos en el período.</p>`}</div>
+      ${s.sales_without_cost ? `<p class="warn-t small">${s.sales_without_cost} venta(s) sin costo comparable (por ejemplo, unidad comprada en otra moneda): no suman a la ganancia.</p>` : ""}
+      <div class="cols2">${Object.entries(s.cost_categories || {}).map(([c, v]) => `<div class="card"><h3>Gastos generales ${c}</h3>${bars(v, n => money(n, c))}</div>`).join("")}</div>
+      <p class="muted small">No se cuentan como gastos: ${x((s.excluded_categories || []).join(", "))}, ni lo pagado por unidades u operaciones (eso ya está en la ganancia de cada venta).</p>`;
+    const fmtCell = (row, c) => { const v = row[c[0]]; if (typeof v === "number" && row.currency && /price|total|amount|cost|margin$|gross_margin|investment|preparation|collected|balance|paid|per_unit|revenue|result/i.test(c[0])) return money(v, row.currency);
+      if (typeof v === "number" && (c[0] === "conversion" || c[0] === "margin_pct")) return v + "%"; if (c[0] === "result" && typeof v === "number") return `<b class="${v < 0 ? "neg" : "ok-t"}">${money(v, row.currency)}</b>`; if (c[0] === "month" && v) { const [yy, mm] = v.split("-"); return ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"][Number(mm) - 1] + " " + yy; } if (/date/.test(c[0])) return date(v); return x(v ?? "—"); };
     return `<div class="page wide"><div class="page-head"><h1>Reportes</h1><a class="btn ghost" href="/api/reports/${name}${L.qs({ from, to, seller_id: r.q.seller_id, format: "csv" })}">Descargar CSV</a></div>
       <nav class="tabs">${REPORTS.filter(z => !z[2] || L.can(z[2])).map(([k, l]) => `<a href="#/reportes?r=${k}&from=${from}&to=${to}" class="${name === k ? "on" : ""}">${l}</a>`).join("")}</nav>
       <div class="filters-bar wrap">${name !== "stock" ? `<label>Desde <input type="date" id="rf" value="${from}"></label><label>Hasta <input type="date" id="rt" value="${to}"></label>` : ""}
         ${name === "ventas" ? `<select id="rs" aria-label="Vendedor"><option value="">Todos los vendedores</option>${L.userOptions().map(([i, n]) => `<option value="${i}" ${String(r.q.seller_id) === String(i) ? "selected" : ""}>${x(n)}</option>`).join("")}</select>` : ""}</div>
       ${sum}
-      <div class="card">${L.table(d.rows, d.columns.map(c => ({ l: c[1], cls: /price|total|amount|cost|margin|investment|preparation|collected|balance|paid|days|n$|units|count|per_unit|leads|conversion/.test(c[0]) ? "r" : "", f: row => fmtCell(row, c) })), { empty: "Sin datos para el período." })}</div>
+      <div class="card">${L.table(d.rows, d.columns.map(c => ({ l: c[1], cls: /price|total|amount|cost|margin|investment|preparation|collected|balance|paid|days|n$|units|count|per_unit|leads|conversion|revenue|result/.test(c[0]) ? "r" : "", f: row => fmtCell(row, c) })), { empty: "Sin datos para el período." })}</div>
       <p class="muted small">Los importes se calculan con los mismos registros que ves en Stock, Ventas y Caja. "Ganancia" es un resultado de gestión: no es contabilidad oficial.</p></div>`;
   };
-  const bars = obj => { const e = Object.entries(obj || {}).sort((a, b) => b[1] - a[1]); const max = Math.max(1, ...e.map(z => z[1])); return e.length ? `<div class="bars">${e.map(([k, v]) => `<div class="bar"><span>${x(k)}</span><div><i style="width:${Math.round(v / max * 100)}%"></i></div><b>${v}</b></div>`).join("")}</div>` : `<p class="muted">Sin datos.</p>`; };
+  const bars = (obj, fmt) => { const e = Object.entries(obj || {}).sort((a, b) => b[1] - a[1]); const max = Math.max(1, ...e.map(z => z[1])); return e.length ? `<div class="bars">${e.map(([k, v]) => `<div class="bar"><span>${x(k)}</span><div><i style="width:${Math.round(v / max * 100)}%"></i></div><b>${fmt ? fmt(v) : v}</b></div>`).join("")}</div>` : `<p class="muted">Sin datos.</p>`; };
   L.views.reportes.after = (m, r) => {
     const upd = () => L.setQuery({ from: $("#rf", m)?.value, to: $("#rt", m)?.value, seller_id: $("#rs", m)?.value });
     ["#rf", "#rt", "#rs"].forEach(s => $(s, m)?.addEventListener("change", upd));
@@ -140,7 +158,7 @@
       ${fld("maps_url", "Enlace de Google Maps", b.maps_url, { type: "url" })}${fld("site_url", "Dominio del sitio (opcional)", b.site_url, { type: "url", hint: "Ej: https://www.lakemotors.com.ar — para enlaces y SEO" })}</div>
       ${fld("about", "Texto institucional (Nosotros)", b.about, { type: "textarea", full: true, rows: 4 })}<div class="form-actions"><button class="btn">Guardar</button></div></form>`;
     if (tab === "sitio") { const st = s.site; body = `<form class="form card" data-key="site"><div class="grid2">${fld("hero_title", "Título principal", st.hero_title)}${fld("hero_subtitle", "Subtítulo", st.hero_subtitle)}</div>
-      ${fld("show_prices", "Mostrar precios en el sitio", st.show_prices, { type: "checkbox" })}${fld("show_reserved", "Mostrar unidades reservadas (con la etiqueta Reservado)", st.show_reserved, { type: "checkbox" })}${fld("show_vtv", "Mostrar \"VTV vigente hasta\" en la ficha (solo si está vigente)", st.show_vtv, { type: "checkbox" })}
+      ${fld("show_prices", "Mostrar precios en el sitio", st.show_prices, { type: "checkbox" })}${fld("show_reserved", "Mostrar unidades reservadas (con la etiqueta Reservado)", st.show_reserved, { type: "checkbox" })}${fld("show_vtv", "Mostrar \"VTV vigente hasta\" en la ficha (solo si está vigente)", st.show_vtv, { type: "checkbox" })}${fld("show_price_drop", "Mostrar \"Bajó de precio\" con el precio anterior tachado", st.show_price_drop !== false, { type: "checkbox" })}${fld("price_drop_days", "Días que se muestra la rebaja", st.price_drop_days || 30, { type: "number", min: 1, max: 180 })}${fld("show_tradein", "Página \"Vendé tu auto\" (pedidos de tasación con fotos)", st.show_tradein !== false, { type: "checkbox" })}
       ${fld("whatsapp_message", "Mensaje predeterminado de WhatsApp en la ficha", st.whatsapp_message, { full: true, hint: "{vehiculo} y {link} se reemplazan automáticamente" })}
       ${fld("footer_note", "Nota legal al pie", st.footer_note, { full: true })}<div class="form-actions"><button class="btn">Guardar</button> <a class="btn ghost" href="/" target="_blank" rel="noopener">Ver sitio ↗</a></div>
       <p class="muted small">Reglas de publicación: aparecen las unidades en estado "Publicado" (y "Reservado" si está activado). Al vender, la ficha muestra "Vendido" y deja de listarse. Nunca se publican costos, márgenes, precio mínimo, notas internas ni datos de clientes.</p></form>`; }
@@ -151,22 +169,28 @@
       ${fld("lead_response_hours", "Horas máximas para responder una consulta", c.lead_response_hours, { type: "number", step: 1, min: 1 })}
       ${fld("installment_alert_days", "Avisar cuotas que vencen en (días)", c.installment_alert_days, { type: "number", step: 1, min: 1 })}
       ${fld("late_fee_pct_monthly", "Recargo por mora sugerido (% mensual)", c.late_fee_pct_monthly, { type: "number", min: 0, hint: "0 = sin recargo. Lo define la agencia." })}
+      ${fld("lead_assignment", "Consultas del sitio sin vendedor", c.lead_assignment || "manual", { type: "select", empty: false, options: [["manual", "Quedan sin asignar (las reparte alguien)"], ["rotacion", "Rotación automática entre vendedores activos"]] })}
       ${fld("commission_base", "Base de comisión de vendedores", c.commission_base, { type: "select", empty: false, options: [["margen", "Sobre la ganancia de la venta"], ["precio", "Sobre el precio de venta"]] })}
       ${fld("commission_default_pct", "Comisión predeterminada %", c.commission_default_pct, { type: "number", min: 0 })}
       ${fld("consignment_default_commission_pct", "Comisión de consignación predeterminada %", c.consignment_default_commission_pct, { type: "number", min: 0 })}
       ${fld("postsale_days", "Seguimiento posventa (días después de la entrega, separados por coma)", (c.postsale_days || []).join(", "), { hint: "Se crea una tarea por cada valor. Vacío = sin seguimiento automático." })}
       ${fld("doc_alert_days", "Avisar VTV por vencer con (días)", c.doc_alert_days || 30, { type: "number", step: 1, min: 1 })}</div>
+      ${fld("financing_plans", "Planes de financiación para el simulador del sitio (uno por línea)", (c.financing_plans || []).map(p => `${p.name}; ${p.months}; ${p.coef}; ${p.min_down_pct}`).join("\n"), { type: "textarea", full: true, rows: 4, ph: "Ej: Banco X 12 cuotas; 12; 0,1012; 30", hint: "Formato: nombre; cantidad de cuotas; coeficiente (cuota ÷ monto financiado, lo informa el banco o la financiera); anticipo mínimo %. Vacío = el simulador no se muestra." })}
+      ${fld("financing_note", "Aclaración del simulador", c.financing_note, { full: true })}
+      ${fld("sale_contract_clauses", "Cláusulas del boleto de compraventa (se imprimen en el boleto; una por línea)", c.sale_contract_clauses, { type: "textarea", full: true, rows: 5, hint: "Vacío por defecto: el sistema no agrega texto legal. Te conviene que las redacte o revise tu asesor." })}
       ${fld("consignment_conditions", "Condiciones generales del acuerdo de consignación (se imprimen en el acuerdo)", c.consignment_conditions, { type: "textarea", full: true, rows: 4, hint: "Redactalas con tu asesor. El sistema no agrega cláusulas propias." })}
       ${fld("locations", "Ubicaciones / sucursales (una por línea)", (c.locations || []).join("\n"), { type: "textarea", full: true, rows: 3 })}
       <p class="muted small">El sistema no inventa tasas, recargos ni condiciones legales: todos los valores se definen acá o en cada operación.</p><div class="form-actions"><button class="btn">Guardar</button></div></form>`; }
     if (tab === "listas") { const l = s.lists; const ta = (k, label) => fld(k, label + " (una por línea)", (l[k] || []).join("\n"), { type: "textarea", rows: 6 });
-      body = `<form class="form card" data-key="lists"><div class="grid2">${ta("expense_categories", "Categorías de gastos de unidades")}${ta("general_categories", "Categorías de ingresos/egresos generales")}${ta("payment_methods", "Medios de pago")}${ta("lead_sources", "Orígenes de consultas")}${ta("lost_reasons", "Motivos de descarte")}${ta("delivery_checklist", "Checklist de entrega (se crea en cada venta)")}</div>
+      body = `<form class="form card" data-key="lists"><div class="grid2">${ta("expense_categories", "Categorías de gastos de unidades")}${ta("general_categories", "Categorías de ingresos/egresos generales")}${ta("payment_methods", "Medios de pago")}${ta("lead_sources", "Orígenes de consultas")}${ta("lost_reasons", "Motivos de descarte")}${ta("delivery_checklist", "Checklist de entrega (se crea en cada venta)")}${ta("transfer_steps", "Pasos del trámite de transferencia (se crean en cada venta)")}</div>
       ${ta("features", "Equipamiento sugerido")}<div class="form-actions"><button class="btn">Guardar</button></div></form>`; }
     if (tab === "mensajes") { const ms = s.messages || {};
       body = `<form class="form card" data-key="messages"><p class="muted">Plantillas para los botones de WhatsApp del panel. Variables disponibles: <code>{nombre}</code> (primer nombre del cliente), <code>{agencia}</code>, <code>{vehiculo}</code>, <code>{link}</code>, <code>{detalle}</code> y <code>{total}</code> (cuotas). El mensaje siempre se abre en WhatsApp para revisarlo antes de enviar.</p>
         ${fld("saludo", "Saludo general (ficha del cliente)", ms.saludo, { type: "textarea", full: true, rows: 2 })}
         ${fld("consulta", "Respuesta a una consulta por una unidad", ms.consulta, { type: "textarea", full: true, rows: 2 })}
         ${fld("unidad_nueva", "Aviso de unidad nueva a interesados", ms.unidad_nueva, { type: "textarea", full: true, rows: 2 })}
+        ${fld("encuesta", "Encuesta de satisfacción posventa (usa {link})", ms.encuesta, { type: "textarea", full: true, rows: 2 })}
+        ${fld("baja_precio", "Aviso de baja de precio a interesados (usa {precio})", ms.baja_precio, { type: "textarea", full: true, rows: 2 })}
         ${fld("recordatorio_cuota", "Recordatorio de cuotas", ms.recordatorio_cuota, { type: "textarea", full: true, rows: 2 })}
         ${fld("reserva", "Aviso de vencimiento de reserva", ms.reserva, { type: "textarea", full: true, rows: 2 })}
         ${fld("portal", "Invitación al portal del cliente", ms.portal, { type: "textarea", full: true, rows: 2 })}
@@ -180,9 +204,10 @@
         <p class="muted small">Recuperación de acceso: el administrador restablece la contraseña desde "Editar" (el usuario debe cambiarla al ingresar). No hay recuperación por email porque no hay un servicio de correo configurado.</p></div>`; }
     if (tab === "respaldo") { const bk = await L.get("/api/backups");
       body = `<div class="card"><h3>Respaldo de la base de datos</h3><p>La base y las fotos se guardan en el volumen persistente de Railway (<code>/data</code>). Antes de cada migración estructural el sistema crea un respaldo automático.</p>
-        <div class="actions"><a class="btn" href="/api/backup">Descargar copia completa (.db)</a><button class="btn ghost" data-mkbk>Crear respaldo en el servidor</button><a class="btn ghost" href="/api/backup/legacy">Descargar datos de la versión anterior (JSON)</a></div>
+        <p>Además, el sistema guarda <b>un respaldo automático por día</b> de la base (se conservan los últimos 14). Esos respaldos quedan en el mismo servidor: para tener una copia fuera de Railway, descargá cada tanto el <b>respaldo completo</b>, que incluye fotos y documentos.</p>
+        <div class="actions"><a class="btn" href="/api/backup/full">Descargar respaldo completo (.tar.gz)</a><a class="btn ghost" href="/api/backup">Solo la base (.db)</a><button class="btn ghost" data-mkbk>Crear respaldo en el servidor</button><a class="btn ghost" href="/api/backup/legacy">Descargar datos de la versión anterior (JSON)</a></div>
         <h4>Respaldos en el servidor</h4>${L.table(bk.rows, [{ l: "Archivo", k: "name" }, { l: "Fecha", f: z => new Date(z.at).toLocaleString("es-AR") }, { l: "Tamaño", cls: "r", f: z => Math.round(z.size / 1024) + " KB" }], { empty: "Sin respaldos." })}
-        <h4>Cómo restaurar</h4><ol class="small"><li>Descargá la copia .db.</li><li>En Railway, detené el servicio y reemplazá <code>/data/autos-crm.db</code> por la copia (renombrada a autos-crm.db).</li><li>Iniciá el servicio. Ver README → "Respaldo y recuperación".</li></ol>
+        <h4>Cómo restaurar</h4><ol class="small"><li>Abrí el respaldo completo (.tar.gz, se abre con 7-Zip): adentro están <code>autos-crm.db</code> y la carpeta <code>uploads</code> con fotos y documentos.</li><li>En Railway, detené el servicio y reemplazá <code>/data/autos-crm.db</code> y <code>/data/uploads</code> por los del respaldo.</li><li>Iniciá el servicio. Ver README → "Respaldo y recuperación".</li></ol>
         <p class="muted small">Las fotos y documentos están en <code>/data/uploads</code>; Railway permite respaldar el volumen completo desde el panel del servicio (Backups).</p></div>`; }
     if (tab === "demo") body = `<div class="card"><h3>Datos de demostración</h3>
       <p>Cargan unidades, clientes, consultas, una reserva, una venta con usado en parte de pago y plan de cuotas, gastos y movimientos ficticios, todos marcados <span class="badge demo">DEMO</span>. También crean dos usuarios de prueba: <code>vendedor@demo.lake</code> y <code>administrativo@demo.lake</code> (contraseña <code>demo1234</code>).</p>

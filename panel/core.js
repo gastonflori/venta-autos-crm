@@ -30,10 +30,13 @@ window.L = (function () {
 
   // ---------- API ----------
   L.api = async (path, opts = {}) => {
-    const res = await fetch(path, { method: opts.method || "GET", credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-Requested-With": "lake-panel" }, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
+    let res;
+    try { res = await fetch(path, { method: opts.method || "GET", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "lake-panel" }, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined }); }
+    catch { throw Object.assign(new Error("No hay conexión con el servidor. Revisá internet y probá de nuevo."), { status: 0 }); }
     const text = await res.text();
-    let data = {}; try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text }; }
+    // Respuestas que no son de la API (por ejemplo, una página de error del hosting mientras se actualiza) no se muestran tal cual.
+    let data = {}; try { data = text ? JSON.parse(text) : {}; } catch { data = { error: res.status >= 500 ? "El sistema no está disponible en este momento (puede estar actualizándose). Probá de nuevo en un minuto." : res.status === 413 ? "El archivo es demasiado grande." : "Respuesta inesperada del servidor." }; }
     if (res.status === 401 && !path.startsWith("/api/auth/login")) { L.user = null; L.go("#/login"); throw new Error(data.error || "Sesión expirada"); }
     if (!res.ok) { const e = new Error(data.error || "Error del servidor"); e.details = data.details; e.status = res.status; throw e; }
     return data;
@@ -165,7 +168,7 @@ window.L = (function () {
   // cols: [{k, l, f:(row)=>html, cls, sort}]
   L.table = (rows, cols, { empty = "Sin registros.", onRow, rowCls } = {}) => {
     if (!rows.length) return `<div class="empty">${empty}</div>`;
-    return `<div class="tbl-wrap"><table class="tbl"><thead><tr>${cols.map(c => `<th class="${c.cls || ""}">${x(c.l)}</th>`).join("")}</tr></thead><tbody>
+    return `<div class="tbl-wrap" tabindex="0" role="region" aria-label="Tabla"><table class="tbl"><thead><tr>${cols.map(c => `<th class="${c.cls || ""}">${x(c.l)}</th>`).join("")}</tr></thead><tbody>
       ${rows.map((r, i) => `<tr ${onRow ? `data-href="${x(onRow(r))}" tabindex="0"` : ""} class="${rowCls ? rowCls(r) : ""}">${cols.map(c => `<td class="${c.cls || ""}" data-label="${x(c.l)}">${c.f ? c.f(r, i) : x(r[c.k] ?? "")}</td>`).join("")}</tr>`).join("")}
     </tbody></table></div>`;
   };
@@ -201,6 +204,8 @@ window.L = (function () {
     const main = $("#main");
     const seq = ++renderSeq;
     if (!view) { main.innerHTML = `<div class="empty">Sección inexistente. <a href="#/">Volver al inicio</a></div>`; return; }
+    const navPerm = (NAV.find(n => n[0] === r.name) || [])[3];
+    if (navPerm && !L.can(navPerm)) { main.innerHTML = `<div class="empty">Esta sección no está disponible para tu rol. <a href="#/">Volver al inicio</a></div>`; return; }
     main.innerHTML = `<div class="loading-block" aria-busy="true">Cargando…</div>`;
     try {
       const html = await view(r);
@@ -214,7 +219,7 @@ window.L = (function () {
       main.focus({ preventScroll: true });
     } catch (e) {
       if (seq !== renderSeq) return;
-      main.innerHTML = `<div class="empty err">No se pudo cargar: ${x(e.message)} <button class="btn small" data-retry>Reintentar</button></div>`;
+      main.innerHTML = e.status === 403 ? `<div class="empty">No tenés permiso para ver esto. <a href="#/">Volver al inicio</a></div>` : e.status === 404 ? `<div class="empty">No encontramos lo que buscabas (puede haber sido eliminado). <a href="#/">Volver al inicio</a></div>` : `<div class="empty err">No se pudo cargar: ${x(e.message)} <button class="btn small" data-retry>Reintentar</button></div>`;
     }
   };
   L.refresh = () => L.render();
@@ -241,7 +246,7 @@ window.L = (function () {
   <aside id="side" aria-label="Menú">
     <div class="side-brand"><img src="${x(b.logo_url || "/assets/logo-web.png")}" alt=""><div><strong>${x(b.name)}</strong><small>Panel interno</small></div></div>
     <nav id="nav"></nav>
-    <div class="side-foot"><a href="/" target="_blank" rel="noopener">Ver sitio público ↗</a></div>
+    <div class="side-foot"><a href="#/ayuda">Ayuda</a> · <a href="/" target="_blank" rel="noopener">Ver sitio público ↗</a></div>
   </aside>
   <div id="side-bg"></div>
   <div id="content">
@@ -250,10 +255,11 @@ window.L = (function () {
       <div class="gsearch"><input type="search" id="gq" placeholder="Buscar unidad, dominio, VIN, cliente u operación…" aria-label="Búsqueda global" autocomplete="off"><div id="gres" class="gres hidden"></div></div>
       <button class="btn small hide-sm" id="quick-new">+ Nuevo</button>
       <div class="umenu"><button class="icon-btn user-btn" id="ubtn" aria-haspopup="true">${x(L.user.name.split(" ")[0])} ▾</button>
-        <div class="udrop hidden" id="udrop"><p><strong>${x(L.user.name)}</strong><br><small>${x(L.user.role_label)}</small></p><a href="#/clave">Cambiar contraseña</a><button id="logout">Cerrar sesión</button></div></div>
+        <div class="udrop hidden" id="udrop"><p><strong>${x(L.user.name)}</strong><br><small>${x(L.user.role_label)}</small></p><a href="#/ayuda">Ayuda</a><a href="#/clave">Cambiar contraseña</a><button id="logout">Cerrar sesión</button></div></div>
     </header>
     ${L.meta.settings.demo?.loaded ? `<div class="demo-strip">Modo demostración: hay datos ficticios cargados (marcados DEMO). Podés eliminarlos en Configuración → Datos de demostración.</div>` : ""}
     <main id="main" tabindex="-1"></main>
+    <button class="fab" id="fab-new" aria-label="Crear nuevo">+</button>
   </div>
 </div><div id="toasts" aria-live="polite"></div>`;
       bindShell();
@@ -282,6 +288,7 @@ window.L = (function () {
     document.addEventListener("click", e => { if (!e.target.closest(".umenu")) $("#udrop")?.classList.add("hidden"); if (!e.target.closest(".gsearch")) $("#gres")?.classList.add("hidden"); });
     $("#logout").addEventListener("click", async () => { await L.post("/api/auth/logout").catch(() => {}); L.user = null; location.hash = "#/login"; location.reload(); });
     $("#quick-new").addEventListener("click", () => L.quickNew());
+    $("#fab-new").addEventListener("click", () => L.quickNew());
     const gq = $("#gq"), gres = $("#gres"); let t;
     gq.addEventListener("input", () => {
       clearTimeout(t);
@@ -292,7 +299,8 @@ window.L = (function () {
         const items = [
           ...r.vehicles.map(v => `<a href="#/vehiculo/${v.id}"><b>${x(v.brand)} ${x(v.model)}</b> ${x(v.version || "")} ${v.year || ""} <small>${x(v.code)} · ${x(v.plate || "s/dominio")} · ${x(v.status_label)}</small></a>`),
           ...r.customers.map(c => `<a href="#/cliente/${c.id}"><b>${x(c.name)}</b> <small>Cliente · ${x(c.phone || c.email || "")}</small></a>`),
-          ...r.sales.map(s => `<a href="#/venta/${s.id}"><b>${x(s.number)}</b> <small>${x(s.customer)} · ${x(s.vehicle)}</small></a>`)
+          ...r.sales.map(s => `<a href="#/venta/${s.id}"><b>${x(s.number)}</b> <small>${x(s.customer)} · ${x(s.vehicle)}</small></a>`),
+          ...(r.receipts || []).map(k => `<a href="${k.sale_id ? "#/venta/" + k.sale_id : k.customer_id ? "#/cliente/" + k.customer_id : "#/caja"}"><b>Recibo N° ${String(k.number).padStart(6, "0")}</b> <small>${x(k.customer || "")} · ${L.money(k.amount, k.currency)} · ${L.date(k.date)}</small></a>`)
         ];
         gres.innerHTML = items.join("") || `<p class="muted">Sin resultados para "${x(gq.value)}"</p>`;
         gres.classList.remove("hidden");
@@ -379,7 +387,7 @@ window.L = (function () {
   };
 
   // ---------- Impresión ----------
-  L.print = (title, html) => {
+  L.print = (title, html, opts = {}) => {
     const b = L.meta.settings.business;
     const w = window.open("", "_blank");
     if (!w) return L.toast("Permití las ventanas emergentes para imprimir", "err");
@@ -390,7 +398,7 @@ window.L = (function () {
       .r{text-align:right}.muted{color:#666}.sig{display:flex;gap:40px;margin-top:60px}.sig div{flex:1;border-top:1px solid #333;padding-top:4px;text-align:center}
       .note{font-size:11px;color:#555;margin-top:24px;border-top:1px solid #ddd;padding-top:6px}@media print{body{margin:12mm}button{display:none}}
     </style></head><body><div class="hd"><div><h1>${x(b.name)}</h1><div class="muted">${x([b.address, b.city].filter(Boolean).join(", "))} ${b.phone ? "· Tel " + x(b.phone) : ""} ${b.email ? "· " + x(b.email) : ""}</div></div><img src="${location.origin}${x(b.logo_url || "/assets/logo-web.png")}" alt=""></div>
-    ${html}<p class="note">Documento interno generado el ${new Date().toLocaleString("es-AR")} por ${x(L.user.name)}. No válido como factura.</p></body></html>`);
+    ${html}<p class="note">${opts.note ? x(opts.note) : `Documento interno generado el ${new Date().toLocaleString("es-AR")} por ${x(L.user.name)}. No válido como factura.`}</p></body></html>`);
     w.document.close(); setTimeout(() => w.print(), 400);
   };
 

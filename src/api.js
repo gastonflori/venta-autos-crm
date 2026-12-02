@@ -132,7 +132,7 @@ function readVehicleInput(ctx, b, existing = {}) {
   set("version", x => U.str(x, { max: 120, label: "Versión" }));
   set("year", x => U.num(x, { min: 1950, max: new Date().getFullYear() + 1, int: true, label: "Año" }));
   set("km", x => U.num(x, { min: 0, max: 2000000, int: true, label: "Kilometraje" }));
-  for (const [k, max] of [["vehicle_type", 40], ["body_type", 40], ["fuel", 30], ["transmission", 30], ["engine", 60], ["color", 40], ["traction", 30], ["engine_number", 40], ["location", 60], ["warranty_info", 300], ["consignment_terms", 1000]]) set(k, x => U.str(x, { max, label: k }));
+  for (const [k, max] of [["vehicle_type", 40], ["body_type", 40], ["fuel", 30], ["transmission", 30], ["engine", 60], ["color", 40], ["traction", 30], ["engine_number", 40], ["location", 60], ["warranty_info", 300], ["consignment_terms", 1000]]) set(k, x => U.str(x, { max, label: FIELD_LABELS[k] || k }));
   set("doors", x => U.num(x, { min: 1, max: 6, int: true, label: "Puertas" }));
   set("plate", x => U.plate(x));
   set("vin", x => { const s = U.str(x, { max: 30, label: "VIN / chasis" }); return s ? s.toUpperCase().replace(/\s/g, "") : null; });
@@ -192,10 +192,29 @@ function upsertCustomer(ctx, b, { allowDuplicate = false } = {}) {
   audit(ctx, "customer", id, "create", `Alta de cliente: ${c.name}`);
   return id;
 }
-function findDuplicateCustomer(db, c) {
-  const phoneN = U.normPhone(c.phone);
-  const rows = db.prepare("SELECT id, name, phone, email, doc_number FROM customers WHERE deleted_at IS NULL AND (email = ? OR doc_number = ? OR phone IS NOT NULL)").all(c.email || "~", c.doc_number || "~");
-  return rows.find(r => (c.email && r.email === c.email) || (c.doc_number && r.doc_number === c.doc_number) || (phoneN.length >= 8 && U.normPhone(r.phone) === phoneN)) || null;
+// Unidades publicadas hace 15 días o más que no recibieron consultas en los últimos 15 días (posible precio alto o mala publicación).
+function coldVehicleIds(db, days = 15) {
+  const lim = new Date(Date.now() - days * 86400000).toISOString();
+  return db.prepare(`SELECT v.id FROM vehicles v WHERE v.deleted_at IS NULL AND v.status = 'publicado' AND v.published_at IS NOT NULL AND v.published_at <= ?
+    AND NOT EXISTS (SELECT 1 FROM leads l WHERE l.vehicle_id = v.id AND l.created_at >= ?)`).all(lim, lim).map(r => r.id);
+}
+// Documentación faltante según la última inspección de cada unidad (sección "Documentación", ítems sin OK ni "no aplica").
+function docIssuesByVehicle(db) {
+  const rows = db.prepare(`SELECT i.vehicle_id, it.label FROM inspection_items it JOIN inspections i ON i.id = it.inspection_id
+    WHERE i.id = (SELECT MAX(i2.id) FROM inspections i2 WHERE i2.vehicle_id = i.vehicle_id) AND it.section = 'Documentación' AND it.status IN ('pendiente','observado','mal') ORDER BY it.position`).all();
+  const m = new Map(); for (const r of rows) { if (!m.has(r.vehicle_id)) m.set(r.vehicle_id, []); m.get(r.vehicle_id).push(r.label); }
+  return m;
+}
+const FIELD_LABELS = { vehicle_type: "Tipo de vehículo", body_type: "Carrocería", fuel: "Combustible", transmission: "Transmisión", engine: "Motor", color: "Color", traction: "Tracción",
+  engine_number: "Número de motor", location: "Ubicación", warranty_info: "Garantía", consignment_terms: "Condiciones de la consignación" };
+function findDuplicateCustomer(db, c, excludeId = 0) {
+  // Mismo criterio que la detección de duplicados: email, DNI/CUIT (solo dígitos) o últimos 7 dígitos del teléfono.
+  const dig = v => String(v || "").replace(/\D/g, "");
+  const ph = dig(c.phone); const tail = ph.length >= 8 ? ph.slice(-7) : null;
+  const doc = dig(c.doc_number); const em = c.email ? String(c.email).trim().toLowerCase() : null;
+  if (!tail && doc.length < 6 && !em) return null;
+  const rows = db.prepare("SELECT id, name, phone, email, doc_number FROM customers WHERE deleted_at IS NULL AND id <> ?").all(excludeId);
+  return rows.find(r => (em && String(r.email || "").toLowerCase() === em) || (doc.length >= 6 && dig(r.doc_number) === doc) || (tail && dig(r.phone).length >= 8 && dig(r.phone).slice(-7) === tail)) || null;
 }
 
 // Índice de coincidencias cliente ↔ unidad: se arma una vez (clientes y consultas recientes) y se consulta por unidad.
@@ -250,7 +269,7 @@ function leadVisibilityClause(ctx) {
 
 module.exports = function register(app) {
   const r = app.route;
-  app.helpers = { buildMatchIndex, audit, diff, getOr404, vehicleOut, storeFile, filesFor, fileOut, publicationIssues, setVehicleStatus, upsertCustomer, findDuplicateCustomer, vehicleTitle, nextCode, readVehicleInput, ensureMainPhoto, userName, safeJson };
+  app.helpers = { docIssuesByVehicle, coldVehicleIds, buildMatchIndex, audit, diff, getOr404, vehicleOut, storeFile, filesFor, fileOut, publicationIssues, setVehicleStatus, upsertCustomer, findDuplicateCustomer, vehicleTitle, nextCode, readVehicleInput, ensureMainPhoto, userName, safeJson };
 
   // ---------- Sesión / meta ----------
   r("GET", "/api/auth/me", ctx => ({ user: { ...ctx.user, perms: C.permsFor(ctx.user), role_label: C.ROLES[ctx.user.role] } }));
@@ -278,16 +297,51 @@ module.exports = function register(app) {
   // ---------- Búsqueda global ----------
   r("GET", "/api/search", ctx => {
     const q = String(ctx.query.q || "").trim();
-    if (q.length < 2) return { vehicles: [], customers: [], sales: [] };
+    if (q.length < 2) return { vehicles: [], customers: [], sales: [], receipts: [] };
     const like = `%${q}%`;
     const qn = q.toUpperCase().replace(/[\s-]/g, "");
     const vehicles = ctx.db.prepare(`SELECT id, code, brand, model, version, year, plate, status FROM vehicles WHERE deleted_at IS NULL AND
       (brand LIKE ? OR model LIKE ? OR version LIKE ? OR code LIKE ? OR REPLACE(plate,' ','') LIKE ? OR vin LIKE ? OR (brand || ' ' || model) LIKE ?) ORDER BY id DESC LIMIT 8`)
       .all(like, like, like, like, `%${qn}%`, `%${qn}%`, like);
-    const customers = ctx.db.prepare(`SELECT id, name, phone, email FROM customers WHERE deleted_at IS NULL AND (name LIKE ? OR phone LIKE ? OR email LIKE ? OR doc_number LIKE ?) ORDER BY name LIMIT 8`).all(like, like, like, like);
+    // Clientes: sin acentos, por palabras sueltas y por teléfono o DNI escritos con o sin espacios, guiones o prefijos.
+    const norm = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const words = norm(q).split(/\s+/).filter(Boolean); const digits = q.replace(/\D/g, "");
+    const tail = digits.length >= 6 ? digits.slice(-7) : null;
+    const customers = ctx.db.prepare("SELECT id, name, phone, email, doc_number FROM customers WHERE deleted_at IS NULL").all().filter(c => {
+      const hay = norm(`${c.name} ${c.email || ""}`);
+      if (words.every(w => hay.includes(w))) return true;
+      if (tail) { const ph = String(c.phone || "").replace(/\D/g, ""), dn = String(c.doc_number || "").replace(/\D/g, ""); return ph.includes(tail) || (digits.length >= 6 && dn.includes(digits)); }
+      return false;
+    }).sort((a, b) => a.name.localeCompare(b.name, "es")).slice(0, 8).map(({ doc_number, ...c }) => ctx.can("customers.private") ? { ...c, doc_number } : c);
     const sales = ctx.can("deals.read") ? ctx.db.prepare(`SELECT s.id, s.number, c.name AS customer, v.brand || ' ' || v.model AS vehicle FROM sales s JOIN customers c ON c.id = s.customer_id JOIN vehicles v ON v.id = s.vehicle_id
       WHERE s.number LIKE ? OR c.name LIKE ? OR v.plate LIKE ? ORDER BY s.id DESC LIMIT 5`).all(like, like, `%${qn}%`) : [];
-    return { vehicles: vehicles.map(v => ({ ...v, status_label: C.VEHICLE_STATUSES[v.status] })), customers, sales };
+    // Recibos por número (ej. "12", "000012" o "recibo 12").
+    const rn = /^(recibo\s*)?n?°?\s*0*(\d{1,9})$/i.exec(q);
+    const receipts = rn && ctx.can("deals.read") ? ctx.db.prepare(`SELECT r.id AS number, m.id AS movement_id, m.amount, m.currency, m.date, m.sale_id, m.customer_id, COALESCE(c.name, c2.name) AS customer FROM receipts r JOIN movements m ON m.id = r.movement_id
+      LEFT JOIN customers c ON c.id = m.customer_id LEFT JOIN sales s ON s.id = m.sale_id LEFT JOIN customers c2 ON c2.id = s.customer_id WHERE r.id = ?`).all(Number(rn[2])) : [];
+    return { vehicles: vehicles.map(v => ({ ...v, status_label: C.VEHICLE_STATUSES[v.status] })), customers, sales, receipts };
+  });
+
+  // Tablero de preparación: unidades que todavía no están a la venta, con días en el estado actual, tareas y costos.
+  r("GET", "/api/recon", { perm: "vehicles.read" }, ctx => {
+    const db = ctx.db; const today = U.todayAR(); const costs = ctx.can("vehicles.costs");
+    const lastStatus = db.prepare("SELECT at FROM audit_log WHERE entity = 'vehicle' AND entity_id = ? AND action = 'status' ORDER BY id DESC LIMIT 1");
+    const tasks = db.prepare("SELECT COUNT(*) AS open, SUM(CASE WHEN due_at IS NOT NULL AND substr(due_at,1,10) < ? THEN 1 ELSE 0 END) AS late FROM tasks WHERE vehicle_id = ? AND status IN ('pendiente','en_curso')");
+    const insp = db.prepare("SELECT result FROM inspections WHERE vehicle_id = ? ORDER BY id DESC LIMIT 1");
+    const photos = db.prepare("SELECT COUNT(*) n FROM files WHERE owner_type = 'vehicle' AND owner_id = ? AND kind = 'photo' AND visibility = 'public' AND deleted_at IS NULL");
+    const rows = db.prepare("SELECT * FROM vehicles WHERE deleted_at IS NULL AND status IN ('ingresado','revision','preparacion','listo') ORDER BY intake_date, id").all().map(v => {
+      const since = (lastStatus.get(v.id)?.at || v.created_at).slice(0, 10);
+      const t = tasks.get(today, v.id);
+      const out = { id: v.id, code: v.code, currency: v.currency, title: [v.brand, v.model, v.version].filter(Boolean).join(" "), year: v.year, plate: v.plate, status: v.status, location: v.location,
+        days_in_status: U.daysBetween(since, today), days_in_stock: v.intake_date ? U.daysBetween(v.intake_date, today) : null, open_tasks: t.open || 0, late_tasks: t.late || 0,
+        inspection: insp.get(v.id)?.result || null, public_photos: photos.get(v.id).n, issues: publicationIssues(db, v) };
+      if (costs) out.prep_costs = F.vehicleEconomics(db, v).preparation_costs;
+      return out;
+    });
+    // Tiempo promedio de preparación: del ingreso a la primera publicación, unidades publicadas en los últimos 90 días.
+    const pub = db.prepare("SELECT intake_date, published_at FROM vehicles WHERE deleted_at IS NULL AND published_at IS NOT NULL AND intake_date IS NOT NULL AND published_at >= ?").all(new Date(Date.now() - 90 * 86400000).toISOString());
+    const avg = pub.length ? Math.round(pub.reduce((a, v) => a + Math.max(0, U.daysBetween(v.intake_date, v.published_at.slice(0, 10))), 0) / pub.length) : null;
+    return { rows, avg_days_to_publish: avg, published_last_90: pub.length };
   });
 
   // ---------- Vehículos ----------
@@ -306,9 +360,12 @@ module.exports = function register(app) {
     }
     let rows = ctx.db.prepare(`SELECT v.* FROM vehicles v WHERE ${where.join(" AND ")} ORDER BY v.id DESC`).all(...p).map(v => vehicleOut(ctx, v));
     const s = C.getSettings(ctx.db);
+    const docIss = docIssuesByVehicle(ctx.db);
+    rows.forEach(v => { v.doc_issues = docIss.get(v.id) || []; });
     if (q.incomplete === "1") rows = rows.filter(v => ["listo", "publicado", "reservado"].includes(v.status) && v.publication_issues.length);
+    if (q.cold === "1") { const ids = new Set(coldVehicleIds(ctx.db)); rows = rows.filter(v => ids.has(v.id)); }
     if (q.stale === "1") rows = rows.filter(v => C.STOCK_STATUSES.includes(v.status) && v.days_in_stock >= s.commercial.stale_days);
-    if (q.docs === "1") { const lim = U.todayAR(s.commercial.doc_alert_days || 30); rows = rows.filter(v => (v.docs_pending && !["entregado", "retirado"].includes(v.status)) || (v.vtv_until && v.vtv_until <= lim && C.STOCK_STATUSES.includes(v.status))); }
+    if (q.docs === "1") { const lim = U.todayAR(s.commercial.doc_alert_days || 30); rows = rows.filter(v => (v.doc_issues.length && C.STOCK_STATUSES.includes(v.status)) || (v.docs_pending && !["entregado", "retirado"].includes(v.status)) || (v.vtv_until && v.vtv_until <= lim && C.STOCK_STATUSES.includes(v.status))); }
     return { rows };
   });
 
@@ -455,7 +512,7 @@ module.exports = function register(app) {
     return { ok: true };
   });
   // Documentos privados (vehículo, cliente, venta, inspección, gasto, movimiento)
-  const OWNER_TABLE = { vehicle: "vehicles", customer: "customers", sale: "sales", inspection: "inspections", expense: "expenses", movement: "movements", reservation: "reservations", provider: "providers" };
+  const OWNER_TABLE = { vehicle: "vehicles", customer: "customers", sale: "sales", inspection: "inspections", expense: "expenses", movement: "movements", reservation: "reservations", provider: "providers", appraisal: "appraisals" };
   r("POST", "/api/files", { perm: "files.private", bodyLimit: 15 * 1048576 }, ctx => {
     const t = OWNER_TABLE[ctx.body.owner_type];
     if (!t) throw U.bad("Tipo de vínculo inválido");
@@ -699,6 +756,28 @@ module.exports = function register(app) {
     const pay = F.payablesList(ctx.db);
     return { rows: rows.map(p => ({ ...p, balance: pay.filter(e => e.provider_id === p.id).reduce((a, e) => { a[e.currency] = U.r2((a[e.currency] || 0) + e.balance); return a; }, {}) })) };
   });
+  // Cuenta corriente del proveedor: gastos (debe) y pagos (haber) con saldo acumulado por moneda.
+  r("GET", "/api/providers/:id", { perm: "providers.read" }, ctx => {
+    const p = getOr404(ctx.db, "providers", ctx.params.id, "Proveedor no encontrado");
+    const exps = ctx.db.prepare(`SELECT e.id, e.date, e.due_date, e.category, e.description, e.amount, e.currency, e.kind, v.code AS vehicle_code, s.number AS sale_number FROM expenses e
+      LEFT JOIN vehicles v ON v.id = e.vehicle_id LEFT JOIN sales s ON s.id = e.sale_id WHERE e.provider_id = ? AND e.voided_at IS NULL`).all(p.id);
+    const pays = ctx.db.prepare(`SELECT m.id, m.date, m.concept, m.amount, m.currency, m.method, m.expense_id, m.reference FROM movements m
+      WHERE m.voided_at IS NULL AND m.type = 'egreso' AND (m.expense_id IN (SELECT id FROM expenses WHERE provider_id = ? AND voided_at IS NULL) OR (m.provider_id = ? AND m.expense_id IS NULL))`).all(p.id, p.id);
+    const lines = [
+      ...exps.map(e => ({ date: e.date, kind: "gasto", ref_id: e.id, concept: [e.category, e.description].filter(Boolean).join(" — ") + (e.vehicle_code ? ` (unidad ${e.vehicle_code})` : "") + (e.sale_number ? ` (venta ${e.sale_number})` : ""), currency: e.currency, debit: U.r2(e.amount), credit: 0, due_date: e.due_date })),
+      ...pays.map(m => ({ date: m.date, kind: "pago", ref_id: m.id, concept: m.concept + (m.method ? ` · ${m.method}` : "") + (m.reference ? ` · ref. ${m.reference}` : ""), currency: m.currency, debit: 0, credit: U.r2(m.amount) }))
+    ].sort((a, b) => a.date.localeCompare(b.date) || (a.kind === "gasto" ? -1 : 1));
+    const run = {}; const totals = {};
+    for (const l of lines) {
+      run[l.currency] = U.r2((run[l.currency] || 0) + l.debit - l.credit); l.balance = run[l.currency];
+      const t = totals[l.currency] = totals[l.currency] || { debit: 0, credit: 0, balance: 0 }; t.debit = U.r2(t.debit + l.debit); t.credit = U.r2(t.credit + l.credit); t.balance = run[l.currency];
+    }
+    if (ctx.query.format === "csv") {
+      ctx.res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="cuenta-${U.slugify(p.name)}-${U.todayAR()}.csv"` });
+      return void ctx.res.end(U.toCsv(lines, [["date", "Fecha"], [l => l.kind === "gasto" ? "Gasto" : "Pago", "Tipo"], ["concept", "Concepto"], ["currency", "Moneda"], ["debit", "Debe"], ["credit", "Haber"], ["balance", "Saldo"]]));
+    }
+    return { ...p, lines: lines.reverse(), totals };
+  });
   function readProvider(b) {
     return { name: U.str(b.name, { max: 120, required: true, label: "Nombre" }), category: U.str(b.category, { max: 60 }), cuit: U.str(b.cuit, { max: 20, label: "CUIT" }),
       phone: U.phone(b.phone), email: U.email(b.email), notes: U.str(b.notes, { max: 1000 }) };
@@ -767,6 +846,57 @@ module.exports = function register(app) {
       ["interests", "Intereses"], ["source", "Origen"], ["assigned_name", "Vendedor"], ["notes", "Notas"], ["created_at", "Alta"]]));
   });
   r("POST", "/api/customers", { perm: "customers.write" }, ctx => tx(ctx.db, () => ({ id: upsertCustomer(ctx, ctx.body, { allowDuplicate: !!ctx.body.force }) })));
+  // Posibles duplicados: mismo teléfono (últimos 7 dígitos, tolera 0342 15 y +54 9), DNI/CUIT (solo dígitos) o email.
+  r("GET", "/api/customers/duplicates", { perm: "audit.read" }, ctx => {
+    const rows = ctx.db.prepare("SELECT id, name, phone, email, doc_number, city, created_at, is_demo FROM customers WHERE deleted_at IS NULL").all();
+    const keyOf = { phone: c => { const d = String(c.phone || "").replace(/\D/g, ""); return d.length >= 8 ? d.slice(-7) : null; },
+      doc: c => { const d = String(c.doc_number || "").replace(/\D/g, ""); return d.length >= 6 ? d.replace(/^(20|23|24|27|30|33|34)(\d{8})\d$/, "$2") : null; },
+      email: c => c.email ? String(c.email).trim().toLowerCase() : null };
+    const parent = new Map(rows.map(c => [c.id, c.id])); const find = i => parent.get(i) === i ? i : (parent.set(i, find(parent.get(i))), parent.get(i));
+    const reasons = new Map();
+    for (const [k, fn] of Object.entries(keyOf)) {
+      const seen = new Map();
+      for (const c of rows) { const v = fn(c); if (!v) continue; if (seen.has(v)) { parent.set(find(c.id), find(seen.get(v))); const r0 = reasons.get(c.id) || new Set(); r0.add(k); reasons.set(c.id, r0); const r1 = reasons.get(seen.get(v)) || new Set(); r1.add(k); reasons.set(seen.get(v), r1); } else seen.set(v, c.id); }
+    }
+    const groups = new Map();
+    for (const c of rows) { const g = find(c.id); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(c); }
+    const count = (t, col, id) => ctx.db.prepare(`SELECT COUNT(*) n FROM ${t} WHERE ${col} = ?`).get(id).n;
+    const out = [...groups.values()].filter(g => g.length > 1).map(g => ({ reasons: [...new Set(g.flatMap(c => [...(reasons.get(c.id) || [])]))],
+      customers: g.map(c => ({ ...c, sales: count("sales", "customer_id", c.id), leads: count("leads", "customer_id", c.id), reservations: count("reservations", "customer_id", c.id) })).sort((a, b) => (b.sales - a.sales) || (b.leads - a.leads) || (a.id - b.id)) }));
+    return { groups: out };
+  });
+  // Fusión: mueve todo lo vinculado del cliente "from_id" al cliente :id y da de baja al duplicado (sin borrarlo). Queda auditado con el detalle para poder revertir a mano.
+  r("POST", "/api/customers/:id/merge", { perm: "audit.read" }, ctx => tx(ctx.db, () => {
+    const db = ctx.db;
+    const target = getOr404(db, "customers", ctx.params.id, "Cliente no encontrado");
+    const src = getOr404(db, "customers", ctx.body.from_id, "Cliente a fusionar no encontrado");
+    if (target.id === src.id) throw U.bad("Elegí dos clientes distintos");
+    if (target.deleted_at || src.deleted_at) throw U.bad("Uno de los clientes ya fue dado de baja");
+    const moves = [["vehicles", "owner_customer_id"], ["leads", "customer_id"], ["activities", "customer_id"], ["tasks", "customer_id"], ["reservations", "customer_id"], ["sales", "customer_id"],
+      ["installment_plans", "customer_id"], ["movements", "customer_id"], ["expenses", "payee_customer_id"], ["appraisals", "customer_id"], ["test_drives", "customer_id"]];
+    const moved = {};
+    for (const [t, col] of moves) {
+      const ids = db.prepare(`SELECT id FROM ${t} WHERE ${col} = ?`).all(src.id).map(r0 => r0.id);
+      if (ids.length) { db.prepare(`UPDATE ${t} SET ${col} = ? WHERE ${col} = ?`).run(target.id, src.id); moved[t] = ids; }
+    }
+    const files = db.prepare("SELECT id FROM files WHERE owner_type = 'customer' AND owner_id = ?").all(src.id).map(f => f.id);
+    if (files.length) { db.prepare("UPDATE files SET owner_id = ? WHERE owner_type = 'customer' AND owner_id = ?").run(target.id, src.id); moved.files = files; }
+    // Portal: se conserva el acceso del cliente que queda; si solo el duplicado lo tenía, pasa al que queda.
+    const pT = db.prepare("SELECT 1 FROM customer_portal WHERE customer_id = ?").get(target.id);
+    db.prepare("DELETE FROM portal_sessions WHERE customer_id = ?").run(src.id);
+    if (!pT && db.prepare("SELECT 1 FROM customer_portal WHERE customer_id = ?").get(src.id)) { db.prepare("UPDATE customer_portal SET customer_id = ? WHERE customer_id = ?").run(target.id, src.id); moved.customer_portal = [src.id]; }
+    else db.prepare("UPDATE customer_portal SET active = 0 WHERE customer_id = ?").run(src.id);
+    // Completa datos vacíos del que queda con los del duplicado.
+    const fill = {}; for (const k of ["phone", "email", "doc_type", "doc_number", "city", "address", "source", "assigned_user_id"]) if (!target[k] && src[k]) fill[k] = src[k];
+    const join = (a, b) => [a, b].filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i).join(" · ") || null;
+    fill.interests = join(target.interests, src.interests);
+    fill.notes = join(target.notes, src.notes ? `[de ${src.name}] ${src.notes}` : null);
+    const cols = Object.keys(fill);
+    db.prepare(`UPDATE customers SET ${cols.map(c => c + " = @" + c).join(", ")}, updated_at = @now WHERE id = @id`).run({ ...fill, now: U.nowIso(), id: target.id });
+    db.prepare("UPDATE customers SET deleted_at = ?, notes = COALESCE(notes || ' · ', '') || ? WHERE id = ?").run(U.nowIso(), `Fusionado en el cliente #${target.id} (${target.name})`, src.id);
+    audit(ctx, "customer", target.id, "merge", `Cliente #${src.id} (${src.name}) fusionado en #${target.id} (${target.name})`, { merged_customer: src, moved, filled: cols });
+    return { ok: true, moved: Object.fromEntries(Object.entries(moved).map(([k, v]) => [k, v.length])) };
+  }));
   r("GET", "/api/customers/:id", { perm: "customers.read" }, ctx => {
     const c = getOr404(ctx.db, "customers", ctx.params.id, "Cliente no encontrado");
     const lv = leadVisibilityClause(ctx);
@@ -774,13 +904,23 @@ module.exports = function register(app) {
       leads: ctx.db.prepare(`SELECT l.*, v.brand || ' ' || v.model AS vehicle_title, v.code AS vehicle_code, u.name AS assigned_name FROM leads l LEFT JOIN vehicles v ON v.id = l.vehicle_id LEFT JOIN users u ON u.id = l.assigned_user_id WHERE l.customer_id = ?${lv.sql} ORDER BY l.id DESC`).all(c.id, ...lv.params),
       activities: ctx.db.prepare("SELECT a.*, u.name AS user_name FROM activities a LEFT JOIN users u ON u.id = a.user_id WHERE a.customer_id = ? ORDER BY a.at DESC LIMIT 200").all(c.id),
       tasks: ctx.db.prepare("SELECT * FROM tasks WHERE customer_id = ? ORDER BY status = 'hecha', due_at").all(c.id),
-      consigned_vehicles: ctx.db.prepare("SELECT id, code, brand, model, status FROM vehicles WHERE owner_customer_id = ? AND deleted_at IS NULL").all(c.id),
+      consigned_vehicles: ctx.db.prepare("SELECT id, code, brand, model, year, status, origin, currency, list_price, consignment_until FROM vehicles WHERE owner_customer_id = ? AND deleted_at IS NULL ORDER BY id DESC").all(c.id).map(v => {
+        const liq = F.expenseRows(ctx.db, "e.kind = 'liquidacion_consignacion' AND e.vehicle_id = ? AND e.payee_customer_id = ?", [v.id, c.id])
+          .map(e => ({ ...e, paid: U.r2(e.paid), balance: U.r2(e.amount - e.paid) }))[0] || null;
+        return { ...v, status_label: C.VEHICLE_STATUSES[v.status], liquidation: liq };
+      }),
       appraisals: ctx.db.prepare("SELECT * FROM appraisals WHERE customer_id = ? ORDER BY id DESC").all(c.id),
       documents: ctx.can("files.private") ? filesFor(ctx.db, "customer", c.id) : [] };
     if (ctx.can("deals.read")) {
       out.reservations = ctx.db.prepare("SELECT r.*, v.code, v.brand || ' ' || v.model AS vehicle_title FROM reservations r JOIN vehicles v ON v.id = r.vehicle_id WHERE r.customer_id = ? ORDER BY r.id DESC").all(c.id);
       out.sales = ctx.db.prepare("SELECT s.*, v.code, v.brand || ' ' || v.model AS vehicle_title FROM sales s JOIN vehicles v ON v.id = s.vehicle_id WHERE s.customer_id = ? ORDER BY s.id DESC").all(c.id)
         .map(s => { const sum = F.saleSummary(ctx.db, s); return { ...s, balance: sum.balance, collected: sum.collected, plan: sum.plan ? { count: sum.plan.count, overdue: sum.plan.overdue, balance: sum.plan.balance } : null }; });
+      // Historial de pagos del cliente: señas, cobros, cuotas y devoluciones.
+      out.payments = ctx.db.prepare(`SELECT m.id, m.date, m.type, m.category, m.concept, m.amount, m.currency, m.method, s.number AS sale_number, r.id AS receipt_number
+        FROM movements m LEFT JOIN sales s ON s.id = m.sale_id LEFT JOIN receipts r ON r.movement_id = m.id
+        WHERE m.voided_at IS NULL AND (m.customer_id = ? OR m.sale_id IN (SELECT id FROM sales WHERE customer_id = ?) OR m.reservation_id IN (SELECT id FROM reservations WHERE customer_id = ?))
+          AND (m.type = 'ingreso' OR m.category = 'Devolución a cliente')
+        ORDER BY m.date DESC, m.id DESC LIMIT 300`).all(c.id, c.id, c.id);
     }
     if (!ctx.can("customers.private")) { delete out.doc_number; delete out.address; }
     return out;
@@ -794,6 +934,10 @@ module.exports = function register(app) {
       city: U.str(b.city, { max: 80 }), address: U.str(b.address, { max: 160 }), source: U.str(b.source, { max: 40 }), interests: U.str(b.interests, { max: 500 }),
       notes: U.str(b.notes, { max: 3000 }), assigned_user_id: U.idOrNull(b.assigned_user_id), next_action: U.str(b.next_action, { max: 200 }), next_action_at: U.datetime(b.next_action_at)
     };
+    if (!ctx.body.force && (c.phone !== old.phone || c.email !== old.email || c.doc_number !== old.doc_number)) {
+      const dup = findDuplicateCustomer(ctx.db, c, old.id);
+      if (dup) throw Object.assign(U.conflict(`Ya existe otro cliente con ese teléfono, email o documento: ${dup.name}`), { details: { duplicate_id: dup.id, can_force: true } });
+    }
     ctx.db.prepare(`UPDATE customers SET kind=@kind, name=@name, doc_type=@doc_type, doc_number=@doc_number, phone=@phone, email=@email, city=@city, address=@address, source=@source,
       interests=@interests, notes=@notes, assigned_user_id=@assigned_user_id, next_action=@next_action, next_action_at=@next_action_at, updated_at=@now WHERE id=@id`).run({ ...c, now: U.nowIso(), id: old.id });
     const ch = diff(old, c, ["name", "phone", "email", "doc_number", "assigned_user_id"]);
@@ -927,9 +1071,11 @@ module.exports = function register(app) {
   });
 
   // ---------- Tasaciones ----------
-  r("GET", "/api/appraisals", { perm: "appraisals.write" }, ctx => ({
-    rows: ctx.db.prepare("SELECT a.*, c.name AS customer_name, u.name AS user_name, v.code AS vehicle_code FROM appraisals a LEFT JOIN customers c ON c.id = a.customer_id LEFT JOIN users u ON u.id = a.user_id LEFT JOIN vehicles v ON v.id = a.vehicle_id ORDER BY a.id DESC").all()
-  }));
+  r("GET", "/api/appraisals", { perm: "appraisals.write" }, ctx => {
+    const rows = ctx.db.prepare("SELECT a.*, c.name AS customer_name, c.phone AS customer_phone, u.name AS user_name, v.code AS vehicle_code FROM appraisals a LEFT JOIN customers c ON c.id = a.customer_id LEFT JOIN users u ON u.id = a.user_id LEFT JOIN vehicles v ON v.id = a.vehicle_id ORDER BY a.id DESC").all();
+    const canFiles = ctx.can("files.private");
+    return { rows: rows.map(a => ({ ...a, from_web: !a.user_id && !a.is_demo, photos: canFiles ? filesFor(ctx.db, "appraisal", a.id, "photo") : [] })) };
+  });
   function readAppraisal(b) {
     return { customer_id: U.idOrNull(b.customer_id), brand: U.str(b.brand, { max: 60, required: true, label: "Marca" }), model: U.str(b.model, { max: 80, required: true, label: "Modelo" }),
       version: U.str(b.version, { max: 120 }), year: U.num(b.year, { int: true, min: 1950, max: 2100, label: "Año" }), km: U.num(b.km, { int: true, min: 0, label: "Km" }), plate: U.plate(b.plate),
@@ -966,6 +1112,9 @@ module.exports = function register(app) {
       const cols = Object.keys(v);
       const id = Number(ctx.db.prepare(`INSERT INTO vehicles (${cols.join(",")}) VALUES (${cols.map(c => "@" + c).join(",")})`).run(v).lastInsertRowid);
       ctx.db.prepare("UPDATE appraisals SET status = 'convertida', vehicle_id = ?, updated_at = ? WHERE id = ?").run(id, now, a.id);
+      // Las fotos que mandó el cliente pasan a la unidad como fotos internas (no se publican solas).
+      const moved = ctx.db.prepare("UPDATE files SET owner_type = 'vehicle', owner_id = ?, visibility = 'private', category = 'Tasación' WHERE owner_type = 'appraisal' AND owner_id = ? AND deleted_at IS NULL").run(id, a.id).changes;
+      if (moved) audit(ctx, "vehicle", id, "photo", `${moved} foto(s) interna(s) traídas de la tasación #${a.id}`);
       audit(ctx, "vehicle", id, "create", `Alta de ${v.code} desde tasación #${a.id}`);
       return { vehicle_id: id };
     });

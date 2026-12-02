@@ -48,7 +48,7 @@ function createApp({ dataDir = DATA_DIR, quiet = false } = {}) {
     }
   }
 
-  const app = { db, dataDir, uploadDir, routes: [], log };
+  const app = { db, dataDir, uploadDir, routes: [], log, assetVersion: ASSET_VERSION };
   app.route = (method, pattern, opts, handler) => {
     if (typeof opts === "function") { handler = opts; opts = {}; }
     const keys = [];
@@ -214,6 +214,14 @@ async function handleApi(app, req, res, pathname, url) {
   }
 }
 
+// Versión de los archivos estáticos: cambia con cada deploy que los modifica, para que el navegador no use JS/CSS viejos.
+const ASSET_VERSION = (() => {
+  const h = crypto.createHash("sha1");
+  for (const dir of ["panel", "assets"]) {
+    try { for (const f of fs.readdirSync(path.join(ROOT, dir)).sort()) if (/\.(js|css)$/.test(f)) h.update(f).update(fs.readFileSync(path.join(ROOT, dir, f))); } catch {}
+  }
+  return h.digest("hex").slice(0, 10);
+})();
 const TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json" };
 function serveStatic(res, pathname, dir) {
   const base = path.join(ROOT, dir);
@@ -225,6 +233,7 @@ function serveStatic(res, pathname, dir) {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }); return res.end("No encontrado");
     }
     const ext = path.extname(file);
+    if (ext === ".html") data = Buffer.from(String(data).replace(/\?v=\w+/g, "?v=" + ASSET_VERSION));
     res.writeHead(200, { "Content-Type": TYPES[ext] || "application/octet-stream", "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=3600" });
     res.end(data);
   });
@@ -248,6 +257,10 @@ if (require.main === module) {
   http.createServer(app.handler).listen(PORT, "0.0.0.0", () => {
     console.log(`Lake Motors escuchando en http://localhost:${PORT} (sitio público) y /panel (panel interno)`);
   });
+  // Respaldo automático diario de la base (en el volumen, con rotación).
+  const runBackup = () => { try { const n = app.autoBackup(); if (n) console.log("Respaldo automático creado: " + n); } catch (e) { console.error("[respaldo automático]", e.message); } };
+  setTimeout(runBackup, 60 * 1000).unref();
+  setInterval(runBackup, 60 * 60 * 1000).unref();
 }
 
 module.exports = { createApp };

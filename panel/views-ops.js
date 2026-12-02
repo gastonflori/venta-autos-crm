@@ -276,7 +276,7 @@
   // ---------- Clientes ----------
   L.views.clientes = async r => {
     const d = await L.get("/api/customers" + L.qs({ q: r.q.q, assigned: r.q.assigned, followup: r.q.followup }));
-    return `<div class="page"><div class="page-head"><h1>Clientes</h1><div class="actions">${L.can("customers.write") ? `<button class="btn" data-new>+ Nuevo cliente</button><button class="btn ghost" data-import>Importar CSV</button>` : ""}${L.can("data.export") ? `<a class="btn ghost" href="/api/customers/export">Exportar CSV</a>` : ""}</div></div>
+    return `<div class="page"><div class="page-head"><h1>Clientes</h1><div class="actions">${L.can("customers.write") ? `<button class="btn" data-new>+ Nuevo cliente</button><button class="btn ghost" data-import>Importar CSV</button>` : ""}${L.can("data.export") ? `<a class="btn ghost" href="/api/customers/export">Exportar CSV</a>` : ""}${L.can("audit.read") ? `<button class="btn ghost" data-dups>Posibles duplicados</button>` : ""}</div></div>
       <div class="filters-bar"><input type="search" id="cq" placeholder="Nombre, teléfono, email, DNI o interés" value="${x(r.q.q || "")}" aria-label="Buscar clientes"></div>
       <div class="chips"><button class="chip ${r.q.assigned ? "on" : ""}" data-f="assigned">Mis clientes</button><button class="chip ${r.q.followup ? "on" : ""}" data-f="followup">Con seguimiento pendiente</button></div>
       ${L.table(d.rows, [{ l: "Cliente", f: c => `<strong>${x(c.name)}</strong>${L.demo(c)}<br><small class="muted">${x(c.city || "")}</small>` }, { l: "Contacto", f: c => `${x(c.phone || "")}<br><small>${x(c.email || "")}</small>` },
@@ -289,6 +289,7 @@
     let t; $("#cq", m).addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => L.setQuery({ q: e.target.value }), 350); });
     $$("[data-f]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ [b.dataset.f]: r.q[b.dataset.f] ? "" : (b.dataset.f === "assigned" ? "me" : "1") })));
     $("[data-new]", m)?.addEventListener("click", () => L.actions.newCustomer());
+    $("[data-dups]", m)?.addEventListener("click", openDuplicates);
     $("[data-import]", m)?.addEventListener("click", () => L.formModal({ title: "Importar clientes desde CSV", ok: "Importar",
       fields: `<p class="muted">Columnas reconocidas: Nombre, Teléfono, Email, DNI/CUIT, Localidad, Dirección, Intereses, Origen, Notas. Separador ; o ,. Los clientes que ya existen (mismo teléfono, email o documento) no se duplican.</p>
         <label class="fld full">Archivo CSV<input type="file" name="file" accept=".csv,text/csv" required></label>`,
@@ -319,9 +320,14 @@
       </div>
       ${c.sales ? `<div class="card"><h3>Operaciones</h3>${L.table(c.sales, [{ l: "Operación", k: "number" }, { l: "Fecha", f: s => date(s.date) }, { l: "Unidad", f: s => `${x(s.code)} · ${x(s.vehicle_title)}` }, { l: "Precio", cls: "r", f: s => money(s.final_price, s.currency) }, { l: "Cobrado", cls: "r", f: s => money(s.collected, s.currency) }, { l: "Saldo", cls: "r", f: s => `<b class="${s.balance > 0.009 ? "neg" : ""}">${money(s.balance, s.currency)}</b>` }, { l: "Cuotas", f: s => s.plan ? `${s.plan.count} cuotas${s.plan.overdue ? ` · <span class="neg">${s.plan.overdue} vencida(s)</span>` : ""}` : "—" }, { l: "Estado", f: s => L.badge(s.status) }], { onRow: s => "#/venta/" + s.id, empty: "Sin compras." })}
         ${c.reservations?.length ? `<h4>Reservas</h4>${L.table(c.reservations, [{ l: "Fecha", f: r2 => date(r2.date) }, { l: "Unidad", f: r2 => x(r2.vehicle_title) }, { l: "Seña", cls: "r", f: r2 => money(r2.deposit_amount, r2.currency) }, { l: "Vence", f: r2 => date(r2.expires_at) }, { l: "Estado", f: r2 => L.badge(r2.status) }])}` : ""}</div>` : ""}
+      ${c.payments?.length ? `<div class="card"><h3>Historial de pagos</h3>${L.table(c.payments, [{ l: "Fecha", f: p => date(p.date) }, { l: "Concepto", f: p => `${x(p.concept)}${p.sale_number ? `<br><small class="muted">${x(p.sale_number)}</small>` : ""}` }, { l: "Medio", f: p => x(p.method || "") },
+        { l: "Importe", cls: "r", f: p => `<b class="${p.type === "ingreso" ? "ok-t" : "neg"}">${p.type === "egreso" ? "− " : ""}${money(p.amount, p.currency)}</b>` },
+        { l: "Recibo", f: p => p.type === "ingreso" ? `<button class="link small" data-receipt="${p.id}">${p.receipt_number ? "N° " + String(p.receipt_number).padStart(6, "0") : "Emitir"}</button>` : "" }])}</div>` : ""}
       <div class="cols2"><div class="card"><h3>Oportunidades</h3>${L.table(c.leads, [{ l: "Fecha", f: l => date(l.created_at) }, { l: "Unidad", f: l => x(l.vehicle_title || "—") }, { l: "Estado", f: l => L.lstatus(l.status) }, { l: "Vendedor", f: l => x(l.assigned_name || "—") }], { onRow: l => "#/consultas?lead=" + l.id, empty: "Sin oportunidades." })}</div>
         <div class="card"><div class="card-head"><h3>Conversaciones y notas</h3>${L.can("leads.write") ? `<button class="btn small ghost" data-note>+ Registrar</button>` : ""}</div><ul class="timeline">${c.activities.map(a => `<li><small class="muted">${L.dt(a.at)} · ${x(a.user_name || "Sitio web")} · ${x(a.type)}</small><br>${x(a.note)}</li>`).join("") || "<li class='muted'>Sin registros.</li>"}</ul></div></div>
-      ${c.consigned_vehicles.length ? `<div class="card"><h3>Unidades de su propiedad / consignadas</h3>${L.table(c.consigned_vehicles, [{ l: "Código", k: "code" }, { l: "Unidad", f: v => x(v.brand + " " + v.model) }, { l: "Estado", f: v => L.vstatus(v.status) }], { onRow: v => "#/vehiculo/" + v.id })}</div>` : ""}
+      ${c.consigned_vehicles.length ? `<div class="card"><h3>Unidades de su propiedad / consignadas</h3>${L.table(c.consigned_vehicles, [{ l: "Código", k: "code" }, { l: "Unidad", f: v => x(`${v.brand} ${v.model} ${v.year || ""}`) + (v.origin === "consignacion" && v.consignment_until && !["vendido", "entregado", "retirado"].includes(v.status) ? `<br><small class="muted">Consignada hasta ${date(v.consignment_until)}</small>` : "") }, { l: "Estado", f: v => L.vstatus(v.status) },
+        { l: "Liquidación", cls: "r", f: v => v.liquidation ? `${money(v.liquidation.amount, v.liquidation.currency)}<br><small class="${v.liquidation.balance > 0.009 ? "neg" : "ok-t"}">${v.liquidation.balance > 0.009 ? "Falta pagar " + money(v.liquidation.balance, v.liquidation.currency) : "Pagada"}</small>` : "—" },
+        { l: "", f: v => v.liquidation && v.liquidation.balance > 0.009 && L.can("cash.write") ? `<button class="btn small" data-pay-liq="${v.id}">Pagar</button>` : "" }], { onRow: v => "#/vehiculo/" + v.id })}</div>` : ""}
       <div class="card"><div class="card-head"><h3>Tareas</h3><button class="btn small ghost" data-task>+ Tarea</button></div>${L.tasksTable(c.tasks)}</div>
       ${L.can("files.private") ? L.docsBlock("customer", c.id, c.documents, { title: "Documentos del cliente", categories: ["DNI", "Constancia de CUIT", "Comprobante de domicilio", "Recibo de sueldo", "Otro"] }) : ""}
     </div>`;
@@ -334,6 +340,8 @@
     $("[data-sale]", m)?.addEventListener("click", () => L.actions.newSale({ customer: c }));
     $("[data-task]", m)?.addEventListener("click", () => L.actions.newTask({ customer_id: c.id }));
     $("[data-statement]", m)?.addEventListener("click", () => printStatement(c));
+    $$("[data-pay-liq]", m).forEach(b => b.addEventListener("click", () => L.actions.payExpense(c.consigned_vehicles.find(v => v.id === Number(b.dataset.payLiq)).liquidation)));
+    $$("[data-receipt]", m).forEach(b => b.addEventListener("click", async () => { await printReceipt(Number(b.dataset.receipt)); L.render(); }));
     $("[data-note]", m)?.addEventListener("click", () => L.formModal({ title: "Registrar contacto o nota", fields: `${fld("type", "Tipo", "llamada", { type: "select", empty: false, options: [["llamada", "Llamada"], ["whatsapp", "WhatsApp"], ["email", "Email"], ["visita", "Visita"], ["nota", "Nota"]] })}${fld("note", "Detalle", "", { type: "textarea", required: true, full: true })}${fld("next_action", "Próxima acción", "")}${fld("next_action_at", "Fecha próxima acción", "", { type: "datetime-local" })}`,
       submit: async d => { await L.post("/api/activities", { ...d, customer_id: c.id }); L.toast("Registrado"); L.render(); } }));
     $("[data-portal]", m)?.addEventListener("click", () => L.formModal({ title: "Acceso al portal del cliente", ok: "Generar enlace", fields: `<p class="muted">El cliente recibe un enlace (válido 7 días) para crear su contraseña. Con ella ve su saldo, cuotas e historial de pagos en el sitio. No ve datos internos.</p>${fld("email", "Email del cliente (usuario)", c.email, { type: "email", required: true, full: true })}`,
@@ -370,19 +378,20 @@
           { l: "", f: x2 => ["activa", "vencida"].includes(x2.status) ? `${x2.customer_phone ? `<a class="link small" target="_blank" rel="noopener" href="${x(waUrl(x2.customer_phone, L.tpl("reserva", { nombre: L.first(x2.customer_name), vehiculo: x2.vehicle_title, detalle: date(x2.expires_at) })))}">Avisar</a> ` : ""}${L.can("deals.write") ? `<button class="btn small" data-sell="${x2.vehicle_id}">Vender</button> <button class="link small" data-extend="${x2.id}">Prorrogar</button>` : ""} ${L.can("deals.cancel") ? `<button class="link danger small" data-cancel-res="${x2.id}">Cancelar</button>` : ""}` : (x2.sale_id ? `<a href="#/venta/${x2.sale_id}">Ver venta</a>` : "") + (x2.deposit_amount > 0 ? ` <button class="link small" data-dep="${x2.id}">Comprobante</button>` : "") }], { empty: "Sin reservas." })}`;
       L._res = d.rows;
     } else {
-      const d = await L.get("/api/sales" + L.qs({ status: r.q.status, from: r.q.from, to: r.q.to }));
-      content = `<div class="chips">${[["", "Todas"], ["confirmada", "Pendientes de entrega"], ["entregada", "Entregadas"], ["anulada", "Anuladas"]].map(([k, l]) => `<button class="chip ${(r.q.status || "") === k ? "on" : ""}" data-st="${k}">${l}</button>`).join("")}
+      const d = await L.get("/api/sales" + L.qs({ status: r.q.status, from: r.q.from, to: r.q.to, transfer: r.q.transfer }));
+      content = `<div class="chips">${[["", "Todas"], ["confirmada", "Pendientes de entrega"], ["entregada", "Entregadas"], ["anulada", "Anuladas"]].map(([k, l]) => `<button class="chip ${(r.q.status || "") === k && !r.q.transfer ? "on" : ""}" data-st="${k}">${l}</button>`).join("")}
+        <a class="chip ${r.q.transfer ? "on" : ""}" href="#/operaciones?tab=ventas&transfer=1">Transferencia sin terminar</a>
         ${r.q.from ? `<span class="chip on">Del ${date(r.q.from)} al ${date(r.q.to)} <button class="link" data-clear-dates>✕</button></span>` : ""}</div>
         ${L.table(d.rows, [{ l: "Operación", f: s => `<strong>${x(s.number)}</strong>${L.demo(s)}` }, { l: "Fecha", f: s => date(s.date) }, { l: "Unidad", f: s => `${x(s.vehicle_code)} ${x(s.vehicle_title)}` }, { l: "Comprador", f: s => x(s.customer_name) }, { l: "Vendedor", f: s => x(s.seller_name || "") },
           { l: "Precio", cls: "r", f: s => money(s.final_price, s.currency) }, { l: "Cobrado", cls: "r", f: s => money(s.collected, s.currency) }, { l: "Saldo", cls: "r", f: s => `<b class="${s.balance > 0.009 ? "neg" : ""}">${money(s.balance, s.currency)}</b>${s.overdue ? `<br><small class="neg">${s.overdue} cuota(s) vencida(s)</small>` : ""}` },
           ...(L.can("reports.financial") ? [{ l: "Ganancia", cls: "r", f: s => s.realized_margin === null ? "—" : `<span class="${s.realized_margin < 0 ? "neg" : ""}">${money(s.realized_margin, s.currency)}</span>` }] : []),
-          { l: "Estado", f: s => L.badge(s.status, { confirmada: "blue", entregada: "green", anulada: "gray" }[s.status]) }], { onRow: s => "#/venta/" + s.id, empty: "Sin ventas." })}`;
+          { l: "Estado", f: s => L.badge(s.status, { confirmada: "blue", entregada: "green", anulada: "gray" }[s.status]) + (s.tr_total && s.status !== "anulada" ? `<br><small class="${s.tr_done < s.tr_total ? "warn-t" : "ok-t"}">Transferencia ${s.tr_done}/${s.tr_total}</small>` : "") }], { onRow: s => "#/venta/" + s.id, empty: "Sin ventas." })}`;
     }
     return `<div class="page wide"><div class="page-head"><h1>Reservas y ventas</h1><div class="actions">${L.can("deals.write") ? `<button class="btn ghost" data-new-res>+ Reserva</button><button class="btn" data-new-sale>+ Venta</button>` : ""}</div></div>
       <nav class="tabs"><a href="#/operaciones?tab=ventas" class="${tab === "ventas" ? "on" : ""}">Ventas</a><a href="#/operaciones?tab=reservas" class="${tab === "reservas" ? "on" : ""}">Reservas</a></nav>${content}</div>`;
   };
   L.views.operaciones.after = m => {
-    $$("[data-st]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: b.dataset.st })));
+    $$("[data-st]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: b.dataset.st, transfer: "" })));
     $("[data-clear-dates]", m)?.addEventListener("click", () => L.setQuery({ from: "", to: "" }));
     $("[data-new-res]", m)?.addEventListener("click", () => L.actions.newReservation());
     $("[data-new-sale]", m)?.addEventListener("click", () => L.actions.newSale());
@@ -426,11 +435,14 @@
           <div><dt>Entrega prevista</dt><dd>${L.dt(s.delivery_planned_at)}</dd></div><div><dt>Entregada</dt><dd>${L.dt(s.delivered_at)}</dd></div><div><dt>Garantía</dt><dd>${s.warranty_until ? "hasta " + date(s.warranty_until) : "—"} ${x(s.warranty_notes || "")}</dd></div>
           <div><dt>Condiciones de pago</dt><dd class="pre">${x(s.payment_terms || "—")}</dd></div></dl>${L.can("deals.write") && s.status !== "anulada" ? `<button class="btn small ghost" data-edit-sale>Editar datos</button>` : ""}</div>
       </div>
-      ${p ? `<div class="card"><div class="card-head"><h3>Plan de cuotas</h3>${canPay ? `<button class="link danger small" data-cancel-plan>Anular plan</button>` : ""}</div><p class="muted small">Financiado ${money(p.principal, s.currency)}${p.interest_total ? ` + interés ${money(p.interest_total, s.currency)}` : ""} en ${p.count} cuotas · cada ${p.frequency_months} mes(es)${p.late_fee_pct_monthly ? ` · recargo por mora configurado ${p.late_fee_pct_monthly}% mensual (sugerido, no se cobra automáticamente)` : ""}${p.terms ? " · " + x(p.terms) : ""}</p>
+      ${p ? `<div class="card"><div class="card-head"><h3>Plan de cuotas</h3><div class="actions">${(() => { const due = p.installments.filter(i => i.balance > 0.009 && (i.status === "vencida" || i.due_date <= L.today(L.meta.settings.commercial.installment_alert_days))); if (!due.length || !s.customer.phone) return ""; const tot = due.reduce((a, i) => a + i.balance, 0); const det = due.map(i => `cuota ${i.number}/${p.count} (${money(i.balance, s.currency)}, ${i.status === "vencida" ? "venció" : "vence"} el ${date(i.due_date)})`).join("; "); return `<a class="btn small wa" target="_blank" rel="noopener" data-remind="${s.customer.id}" data-remind-det="${x(det)}" href="${x(L.waUrl(s.customer.phone, L.tpl("recordatorio_cuota", { nombre: L.first(s.customer.name), detalle: det, total: money(tot, s.currency) })))}">Recordar por WhatsApp (${due.length})</a>`; })()}${canPay ? `<button class="link danger small" data-cancel-plan>Anular plan</button>` : ""}</div></div><p class="muted small">Financiado ${money(p.principal, s.currency)}${p.interest_total ? ` + interés ${money(p.interest_total, s.currency)}` : ""} en ${p.count} cuotas · cada ${p.frequency_months} mes(es)${p.late_fee_pct_monthly ? ` · recargo por mora configurado ${p.late_fee_pct_monthly}% mensual (sugerido, no se cobra automáticamente)` : ""}${p.terms ? " · " + x(p.terms) : ""}</p>
         ${L.table(p.installments, [{ l: "Cuota", f: i => `${i.number}/${p.count}` }, { l: "Vence", f: i => date(i.due_date) }, { l: "Importe", cls: "r", f: i => money(i.amount, s.currency) }, { l: "Pagado", cls: "r", f: i => money(i.paid, s.currency) }, { l: "Saldo", cls: "r", f: i => money(i.balance, s.currency) },
           { l: "Estado", f: i => L.badge({ pagada: "Pagada", parcial: "Parcial", pendiente: "Pendiente", vencida: `Vencida (${i.days_overdue} d)` }[i.status], { pagada: "green", parcial: "amber", pendiente: "gray", vencida: "red" }[i.status]) + (i.suggested_late_fee ? `<br><small>Recargo sugerido ${money(i.suggested_late_fee, s.currency)}</small>` : "") },
           { l: "", f: i => canPay && i.balance > 0.009 ? `<button class="btn small" data-pay-inst="${i.id}">Cobrar</button>` : "" }])}</div>` : ""}
-      <div class="card"><h3>Cobros y movimientos vinculados</h3>${L.table(sm.movements, [{ l: "Fecha", f: mv => date(mv.date) }, { l: "Tipo", f: mv => L.badge(mv.category, mv.type === "ingreso" ? "green" : "red") }, { l: "Concepto", k: "concept" }, { l: "Medio", f: mv => x(mv.method || "") }, { l: "Importe", cls: "r", f: mv => (mv.type === "egreso" ? "− " : "") + money(mv.amount, mv.currency) }, { l: "", f: mv => `<button class="link small" data-receipt="${mv.id}">Recibo</button>` }], { empty: "Sin cobros registrados." })}</div>
+      <div class="card"><h3>Cobros y movimientos vinculados</h3>${L.table(sm.movements, [{ l: "Fecha", f: mv => date(mv.date) }, { l: "Tipo", f: mv => L.badge(mv.category, mv.type === "ingreso" ? "green" : "red") }, { l: "Concepto", k: "concept" }, { l: "Medio", f: mv => x(mv.method || "") }, { l: "Importe", cls: "r", f: mv => (mv.type === "egreso" ? "− " : "") + money(mv.amount, mv.currency) }, { l: "", f: mv => mv.type === "ingreso" ? `<button class="link small" data-receipt="${mv.id}">Recibo</button>` : "" }], { empty: "Sin cobros registrados." })}</div>
+      ${s.status !== "anulada" ? transferCard(s) : ""}
+      ${s.status === "entregada" ? `<div class="card"><div class="card-head"><h3>Satisfacción del cliente</h3>${!s.survey?.answered_at && L.can("deals.write") && s.customer.phone ? `<button class="btn small wa" data-survey>${s.survey ? "Reenviar encuesta" : "Enviar encuesta por WhatsApp"}</button>` : ""}</div>
+        ${s.survey?.answered_at ? `<p><b class="${s.survey.score >= 9 ? "ok-t" : s.survey.score <= 6 ? "neg" : "warn-t"}" style="font-size:1.4rem">${s.survey.score}/10</b> · respondida el ${L.dt(s.survey.answered_at)}</p>${s.survey.comment ? `<p class="pre">“${x(s.survey.comment)}”</p>` : ""}` : s.survey ? `<p class="muted small">Enlace enviado el ${L.dt(s.survey.created_at)}, todavía sin respuesta (vence el ${date(s.survey.expires_at.slice(0, 10))}).</p>` : `<p class="muted small">Una pregunta de 0 a 10 sin necesidad de cuenta. Las respuestas de 6 o menos crean una tarea para contactar al cliente.</p>`}</div>` : ""}
       <div class="cols2"><div class="card"><h3>Checklist de entrega</h3>${L.tasksTable(s.tasks)}</div>
         ${L.can("files.private") ? L.docsBlock("sale", s.id, s.documents, { title: "Documentos de la operación", categories: ["Boleto de compraventa", "Formulario 08", "Recibo firmado", "Constancia de entrega", "Pagaré", "Otro"] }) : ""}</div>
       ${s.expenses?.length ? `<div class="card"><h3>Costos y cuentas por pagar de la operación</h3>${L.table(s.expenses, [{ l: "Concepto", f: ex => x(ex.category) + " — " + x(ex.description || "") }, { l: "Importe", cls: "r", f: ex => money(ex.amount, ex.currency) }, { l: "Estado", f: ex => L.badge(ex.status) }, { l: "", f: ex => L.can("cash.write") && ex.status !== "pagado" ? `<button class="btn small" data-pay-exp="${ex.id}">Pagar</button>` : "" }])}</div>` : ""}
@@ -449,8 +461,9 @@
       ${fld("terms", "Condiciones", "", { type: "textarea", full: true, rows: 2 })}<p class="muted small">El sistema no aplica tasas propias: el interés y los recargos son los que vos cargues.</p>`,
       submit: async d => { await L.post(`/api/sales/${s.id}/plan`, d); L.toast("Plan creado"); L.render(); } }));
     $("[data-cancel-plan]", m)?.addEventListener("click", async () => { const reason = await L.confirm("¿Anular el plan de cuotas? Solo es posible si no tiene cuotas cobradas.", { danger: true, input: "Motivo" }); if (reason) L.post(`/api/sales/${s.id}/plan/cancel`, { reason }).then(() => { L.toast("Plan anulado"); L.render(); }, L.fail); });
-    $("[data-deliver]", m)?.addEventListener("click", () => L.formModal({ title: "Registrar entrega", ok: "Confirmar entrega", fields: `${sm.balance > 0.009 ? `<p class="alert warn">Queda saldo de ${money(sm.balance, s.currency)}${sm.plan ? " (con plan de cuotas)" : " sin plan de cuotas"}.</p>` : ""}${fld("delivered_at", "Fecha y hora de entrega", new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 16), { type: "datetime-local", required: true })}${fld("notes", "Observaciones", "", { full: true })}`,
-      submit: async d => { await L.post(`/api/sales/${s.id}/deliver`, d); L.toast("Entrega registrada"); L.render(); if (await L.confirm("¿Imprimir la constancia de entrega?", { ok: "Imprimir" })) printDelivery(await L.get("/api/sales/" + s.id)); } }));
+    $("[data-deliver]", m)?.addEventListener("click", () => L.formModal({ title: "Registrar entrega", ok: "Confirmar entrega", fields: `${sm.balance > 0.009 ? `<p class="alert warn">Queda saldo de ${money(sm.balance, s.currency)}${sm.plan ? " (con plan de cuotas)" : " sin plan de cuotas"}.</p>` : ""}${fld("delivered_at", "Fecha y hora de entrega", new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 16), { type: "datetime-local", required: true })}${fld("notes", "Observaciones", "", { full: true })}
+      ${(s.tasks || []).some(t => t.type === "entrega" && ["pendiente", "en_curso"].includes(t.status)) ? `<fieldset class="ck-deliver"><legend>Checklist de entrega</legend><p class="muted small">Destildá lo que todavía no se hizo: quedará como tarea pendiente.</p>${s.tasks.filter(t => t.type === "entrega" && ["pendiente", "en_curso"].includes(t.status)).map(t => `<label class="chk"><input type="checkbox" data-done-task="${t.id}" checked> ${x(t.title.replace(/ — V\d+-\d+$/, ""))}</label>`).join("")}</fieldset>` : ""}`,
+      submit: async (d, f) => { d.done_task_ids = $$("[data-done-task]", f).filter(c => c.checked).map(c => Number(c.dataset.doneTask)); await L.post(`/api/sales/${s.id}/deliver`, d); L.toast("Entrega registrada"); L.render(); if (await L.confirm("¿Imprimir la constancia de entrega?", { ok: "Imprimir" })) printDelivery(await L.get("/api/sales/" + s.id)); } }));
     $("[data-cancel]", m)?.addEventListener("click", async () => {
       const reason = await L.confirm(`Se anulará la venta ${x(s.number)}. La unidad vuelve a "Listo para publicar". Los cobros ya registrados quedan en caja; si corresponde devolverlos registrá el egreso.`, { danger: true, ok: "Anular venta", input: "Motivo de la anulación" });
       if (!reason) return;
@@ -458,9 +471,16 @@
     });
     $("[data-edit-sale]", m)?.addEventListener("click", () => L.formModal({ title: "Editar datos de la venta", fields: `<div class="grid2">${fld("delivery_planned_at", "Entrega prevista", (s.delivery_planned_at || "").slice(0, 16), { type: "datetime-local" })}${fld("warranty_until", "Garantía hasta", s.warranty_until, { type: "date" })}</div>${fld("warranty_notes", "Garantía / posventa", s.warranty_notes, { full: true })}${fld("payment_terms", "Condiciones de pago", s.payment_terms, { type: "textarea", full: true })}${fld("notes", "Notas", s.notes, { type: "textarea", full: true })}`,
       submit: async d => { await L.put("/api/sales/" + s.id, d); L.toast("Guardado"); L.render(); } }));
-    $("[data-print-sale]", m)?.addEventListener("click", () => L.modal({ title: "Imprimir", body: `<div class="quick"><button class="qbtn" data-p="resumen">📄<span>Resumen de la operación</span></button><button class="qbtn" data-p="cuenta">📊<span>Estado de cuenta</span></button><button class="qbtn" data-p="entrega">🔑<span>Constancia de entrega</span></button></div>`,
-      onOpen: (mo, close) => mo.addEventListener("click", ev => { const b = ev.target.closest("[data-p]"); if (!b) return; close(); ({ resumen: () => printSale(s), cuenta: () => printStatement({ ...s.customer, sales: [s] }), entrega: () => printDelivery(s) })[b.dataset.p](); }) }));
-    $$("[data-receipt]", m).forEach(b => b.addEventListener("click", () => printReceipt(s, sm.movements.find(mv => mv.id === Number(b.dataset.receipt)))));
+    bindTransfer(m, s); L.bindReminders(m);
+    $("[data-survey]", m)?.addEventListener("click", async () => {
+      const w = window.open("", "_blank");
+      try { const r = await L.post(`/api/sales/${s.id}/survey`); const url = L.waUrl(s.customer.phone, L.tpl("encuesta", { nombre: L.first(s.customer.name), link: location.origin + r.path }));
+        if (w) w.location = url; else location.href = url; L.toast("Encuesta generada"); L.render(); }
+      catch (e) { if (w) w.close(); L.fail(e); }
+    });
+    $("[data-print-sale]", m)?.addEventListener("click", () => L.modal({ title: "Imprimir", body: `<div class="quick"><button class="qbtn" data-p="resumen">📄<span>Resumen de la operación</span></button><button class="qbtn" data-p="cuenta">📊<span>Estado de cuenta</span></button><button class="qbtn" data-p="entrega">🔑<span>Constancia de entrega</span></button><button class="qbtn" data-p="boleto">✍️<span>Boleto de compraventa</span></button></div>${L.meta.settings.commercial.sale_contract_clauses ? "" : `<p class="muted small">El boleto se imprime sin cláusulas hasta que las cargues en Configuración → Parámetros.</p>`}`,
+      onOpen: (mo, close) => mo.addEventListener("click", ev => { const b = ev.target.closest("[data-p]"); if (!b) return; close(); ({ resumen: () => printSale(s), cuenta: () => printStatement({ ...s.customer, sales: [s] }), entrega: () => printDelivery(s), boleto: () => printContract(s) })[b.dataset.p](); }) }));
+    $$("[data-receipt]", m).forEach(b => b.addEventListener("click", () => printReceipt(Number(b.dataset.receipt))));
     $$("[data-pay-exp]", m).forEach(b => b.addEventListener("click", () => L.actions.payExpense(s.expenses.find(ex => ex.id === Number(b.dataset.payExp)))));
     L.bindTaskRows(m); L.bindDocs(m);
   };
@@ -483,6 +503,23 @@
       <tr><th>Condiciones</th><td>${x(s.payment_terms || "—")}</td></tr>${s.warranty_until || s.warranty_notes ? `<tr><th>Garantía</th><td>${s.warranty_until ? "Hasta " + date(s.warranty_until) + ". " : ""}${x(s.warranty_notes || "")}</td></tr>` : ""}</tbody></table>
       <div class="sig"><div>Comprador</div><div>${x(L.meta.settings.business.name)}</div></div>`);
   }
+  // Boleto de compraventa: datos de la operación + cláusulas que carga la agencia (el sistema no redacta texto legal).
+  function printContract(s) {
+    const b = L.meta.settings.business; const sm = s.summary; const c = s.customer; const v = s.vehicle; const cur = s.currency;
+    const clauses = String(L.meta.settings.commercial.sale_contract_clauses || "").split("\n").map(z => z.trim()).filter(Boolean);
+    const pay = [["Precio total", money(s.final_price, cur)]];
+    if (sm.trade_in) pay.push(["Usado recibido en parte de pago", `${money(sm.trade_in, cur)}${s.trade_in_vehicle ? ` — ${x(s.trade_in_vehicle.brand + " " + s.trade_in_vehicle.model + " " + (s.trade_in_vehicle.year || ""))}, dominio ${x(s.trade_in_vehicle.plate || "—")}` : ""}`]);
+    for (const mv of sm.movements.filter(z => z.type === "ingreso" && z.date <= s.date)) pay.push([`Pago ${date(mv.date)}`, `${money(mv.amount, mv.currency)}${mv.method ? " · " + x(mv.method) : ""}`]);
+    if (sm.plan) pay.push(["Saldo financiado", `${sm.plan.count} cuotas — ${sm.plan.installments.map(i => `${i.number}) ${date(i.due_date)} ${money(i.amount, cur)}`).join("; ")}`]);
+    else if (sm.balance > 0.009) pay.push(["Saldo pendiente", money(sm.balance, cur)]);
+    L.print("Boleto " + s.number, `<h2>Boleto de compraventa — ${x(s.number)}</h2>
+      <p>En ${x(b.city || "__________")}, a los ${date(s.date)}, entre <b>${x(b.name)}</b>${b.address ? `, con domicilio en ${x(b.address)}` : ""} (en adelante "el vendedor"), y <b>${x(c.name)}</b>, ${x([c.doc_type || "DNI", c.doc_number || "__________"].join(" "))}, con domicilio en ${x([c.address, c.city].filter(Boolean).join(", ") || "__________________________")} (en adelante "el comprador"), se celebra el presente boleto sobre la siguiente unidad:</p>
+      <table><tbody><tr><th>Marca / modelo / versión</th><td>${x(v.title)} ${v.year || ""}</td></tr><tr><th>Dominio</th><td>${x(v.plate || "—")}</td></tr><tr><th>N° de chasis (VIN)</th><td>${x(v.vin || "—")}</td></tr><tr><th>N° de motor</th><td>${x(v.engine_number || "—")}</td></tr><tr><th>Kilometraje declarado</th><td>${v.km !== null && v.km !== undefined ? L.num(v.km) + " km" : "—"}</td></tr></tbody></table>
+      <h2>Precio y forma de pago</h2><table><tbody>${pay.map(([k, val]) => `<tr><th>${k}</th><td>${val}</td></tr>`).join("")}</tbody></table>
+      ${s.payment_terms ? `<p><b>Condiciones acordadas:</b> ${x(s.payment_terms)}</p>` : ""}${s.warranty_until || s.warranty_notes ? `<p><b>Garantía:</b> ${s.warranty_until ? "hasta el " + date(s.warranty_until) + ". " : ""}${x(s.warranty_notes || "")}</p>` : ""}
+      ${clauses.length ? `<h2>Cláusulas</h2><ol>${clauses.map(z => `<li>${x(z)}</li>`).join("")}</ol>` : ""}
+      <div class="sig"><div>El comprador<br>${x(c.name)}</div><div>El vendedor<br>${x(b.name)}</div></div>`, { note: `Operación ${s.number} · impreso el ${new Date().toLocaleDateString("es-AR")}` });
+  }
   function printDelivery(s) {
     L.print("Constancia de entrega " + s.number, `<h2>Constancia de entrega de unidad</h2>
       <p>En la fecha ${L.dt(s.delivered_at || new Date().toISOString())}, ${x(L.meta.settings.business.name)} entrega a <b>${x(s.customer.name)}</b> ${x([s.customer.doc_type, s.customer.doc_number].filter(Boolean).join(" "))} la siguiente unidad, correspondiente a la operación ${x(s.number)}:</p>
@@ -490,12 +527,88 @@
       <h2>Checklist de entrega</h2><table><tbody>${s.tasks.map(t => `<tr><td>${t.status === "hecha" ? "☑" : "☐"} ${x(t.title.replace(/ — V\d+-\d+$/, ""))}</td></tr>`).join("")}</tbody></table>
       <p>El comprador declara recibir la unidad en el estado en que se encuentra, habiéndola revisado.</p><div class="sig"><div>Firma y aclaración del comprador</div><div>Por ${x(L.meta.settings.business.name)}</div></div>`);
   }
-  function printReceipt(s, mv) {
-    L.print("Recibo " + mv.id, `<h2>Recibo interno N° ${String(mv.id).padStart(6, "0")}</h2><p>Fecha: ${date(mv.date)}</p>
-      <p>Recibimos de <b>${x(s.customer.name)}</b> la suma de <b>${money(mv.amount, mv.currency, true)}</b> en concepto de: ${x(mv.concept)}.</p>
-      <table><tbody><tr><th>Medio de pago</th><td>${x(mv.method || "—")}</td></tr><tr><th>Referencia</th><td>${x(mv.reference || "—")}</td></tr><tr><th>Operación</th><td>${x(s.number)} · ${x(s.vehicle.title)}</td></tr><tr><th>Saldo pendiente actual</th><td>${money(s.summary.balance, s.currency)}</td></tr></tbody></table>
-      <div class="sig"><div>Recibí conforme — ${x(L.meta.settings.business.name)}</div></div>`);
+  const TR_ST = { pendiente: ["Pendiente", "gray"], en_tramite: ["En trámite", "amber"], listo: ["Listo", "green"], no_aplica: ["No aplica", "gray"] };
+  function transferCard(s) {
+    const st = s.transfer_steps || []; const can = L.can("deals.write");
+    if (!st.length) return `<div class="card"><div class="card-head"><h3>Trámite de transferencia</h3>${can ? `<button class="btn small ghost" data-tr-start>Iniciar checklist</button>` : ""}</div><p class="muted small">Seguimiento interno de los pasos de la transferencia (se configuran en Configuración → Listas).</p></div>`;
+    const done = st.filter(t => ["listo", "no_aplica"].includes(t.status)).length;
+    return `<div class="card"><div class="card-head"><h3>Trámite de transferencia</h3><span class="${done < st.length ? "warn-t" : "ok-t"}"><b>${done}/${st.length}</b> ${done < st.length ? "pasos listos" : "completo"}</span></div>
+      <div class="progress"><i style="width:${Math.round(done / st.length * 100)}%"></i></div>
+      <p class="muted small">Registro interno de la agencia. Los informes y certificados los emiten los organismos correspondientes: adjuntalos en Documentos.</p>
+      ${L.table(st, [{ l: "Paso", f: t => `${x(t.title)}${t.notes ? `<br><small class="muted">${x(t.notes)}</small>` : ""}` },
+        { l: "Estado", f: t => can ? `<select data-tr-st="${t.id}" aria-label="Estado de ${x(t.title)}">${Object.entries(TR_ST).map(([k, [l]]) => `<option value="${k}" ${t.status === k ? "selected" : ""}>${l}</option>`).join("")}</select>` : L.badge(TR_ST[t.status][0], TR_ST[t.status][1]) },
+        { l: "Vence / turno", f: t => t.due_date ? `<span class="${t.due_date < L.today() && !["listo", "no_aplica"].includes(t.status) ? "neg" : ""}">${date(t.due_date)}</span>` : "—" },
+        { l: "Resuelto", f: t => t.done_at ? `<small>${L.dt(t.done_at)}${t.updated_by_name ? "<br>" + x(t.updated_by_name) : ""}</small>` : "—" },
+        { l: "", f: t => can ? `<button class="link small" data-tr-edit="${t.id}">Nota / fecha</button>` : "" }])}</div>`;
   }
+  function bindTransfer(m, s) {
+    $("[data-tr-start]", m)?.addEventListener("click", () => L.post(`/api/sales/${s.id}/transfer/start`).then(() => { L.toast("Checklist iniciado"); L.render(); }, L.fail));
+    $$("[data-tr-st]", m).forEach(sel => sel.addEventListener("change", () => L.put(`/api/transfer-steps/${sel.dataset.trSt}`, { status: sel.value }).then(() => { L.toast("Paso actualizado"); L.render(); }, e => { L.fail(e); L.render(); })));
+    $$("[data-tr-edit]", m).forEach(b => b.addEventListener("click", () => {
+      const t = s.transfer_steps.find(z => z.id === Number(b.dataset.trEdit));
+      L.formModal({ title: t.title, fields: `<div class="grid2">${fld("due_date", "Vencimiento o turno", t.due_date, { type: "date" })}${fld("status", "Estado", t.status, { type: "select", empty: false, options: Object.entries(TR_ST).map(([k, [l]]) => [k, l]) })}</div>${fld("notes", "Nota", t.notes, { full: true, ph: "Ej: turno en el registro, número de trámite" })}`,
+        submit: async d => { await L.put(`/api/transfer-steps/${t.id}`, d); L.toast("Paso actualizado"); L.render(); } });
+    }));
+  }
+
+  // ---------- Cuenta corriente del proveedor ----------
+  L.views.proveedor = async r => {
+    const p = await L.get("/api/providers/" + r.id); L._prov = p;
+    const tot = Object.entries(p.totals);
+    return `<div class="page wide"><div class="page-head"><div><a class="back" href="#/caja?tab=proveedores">← Proveedores</a><h1>${x(p.name)}</h1><p class="muted">${x([p.category, p.cuit && "CUIT " + p.cuit, p.phone, p.email].filter(Boolean).join(" · "))}</p></div>
+      <div class="actions"><a class="btn ghost" href="/api/providers/${p.id}?format=csv">Exportar CSV</a><button class="btn ghost" data-prov-print>Imprimir</button>${p.phone ? `<a class="btn wa" target="_blank" rel="noopener" href="${x(L.waUrl(p.phone, `Hola, te escribo de ${L.meta.settings.business.name}.`))}">WhatsApp</a>` : ""}</div></div>
+      <div class="kpis sm">${tot.map(([c, t]) => `<div class="kpi"><span>Gastos ${c}</span><strong>${money(t.debit, c)}</strong></div><div class="kpi"><span>Pagado ${c}</span><strong>${money(t.credit, c)}</strong></div><div class="kpi"><span>Saldo ${c}</span><strong class="${t.balance > 0.009 ? "neg" : "ok-t"}">${money(t.balance, c)}</strong></div>`).join("") || `<p class="muted">Sin movimientos.</p>`}</div>
+      <div class="card"><h3>Cuenta corriente</h3>${L.table(p.lines, [{ l: "Fecha", f: l => date(l.date) }, { l: "Tipo", f: l => L.badge(l.kind === "gasto" ? "Gasto" : "Pago", l.kind === "gasto" ? "amber" : "green") }, { l: "Concepto", f: l => x(l.concept) + (l.due_date && l.kind === "gasto" ? `<br><small class="muted">Vence ${date(l.due_date)}</small>` : "") },
+        { l: "Debe", cls: "r", f: l => l.debit ? money(l.debit, l.currency) : "" }, { l: "Haber", cls: "r", f: l => l.credit ? money(l.credit, l.currency) : "" }, { l: "Saldo", cls: "r", f: l => `<b>${money(l.balance, l.currency)}</b>` }], { empty: "Todavía no hay gastos ni pagos con este proveedor." })}</div>
+      ${p.notes ? `<div class="card"><h3>Notas</h3><p class="pre">${x(p.notes)}</p></div>` : ""}</div>`;
+  };
+  L.views.proveedor.after = m => {
+    const p = L._prov;
+    $("[data-prov-print]", m)?.addEventListener("click", () => L.print("Cuenta " + p.name, `<h2>Cuenta corriente — ${x(p.name)}</h2><p>${x([p.cuit && "CUIT " + p.cuit, p.phone].filter(Boolean).join(" · "))} · al ${L.date(L.today())}</p>
+      <table><thead><tr><th>Fecha</th><th>Concepto</th><th class="r">Debe</th><th class="r">Haber</th><th class="r">Saldo</th></tr></thead><tbody>${[...p.lines].reverse().map(l => `<tr><td>${date(l.date)}</td><td>${x(l.concept)}</td><td class="r">${l.debit ? money(l.debit, l.currency) : ""}</td><td class="r">${l.credit ? money(l.credit, l.currency) : ""}</td><td class="r">${money(l.balance, l.currency)}</td></tr>`).join("")}</tbody></table>
+      <p>${Object.entries(p.totals).map(([c, t]) => `Saldo ${c}: <b>${money(t.balance, c)}</b>`).join(" · ")}</p>`));
+  };
+
+  // ---------- Duplicados de clientes ----------
+  async function openDuplicates() {
+    let d; try { d = await L.get("/api/customers/duplicates"); } catch (e) { return L.fail(e); }
+    const R = { phone: "mismo teléfono", doc: "mismo DNI/CUIT", email: "mismo email" };
+    L.modal({ title: `Posibles duplicados (${d.groups.length})`, wide: true, body: d.groups.length ? `<p class="muted small">Elegí qué ficha se conserva. Consultas, operaciones, pagos, documentos y notas del otro pasan a esa ficha; el duplicado queda dado de baja (no se borra) y la fusión queda registrada en Actividad.</p>
+      ${d.groups.map((g, gi) => `<div class="card dup" data-g="${gi}"><p><b>${g.reasons.map(r => R[r] || r).join(" · ")}</b></p>${g.customers.map((c, ci) => `<label class="dup-row"><input type="radio" name="keep${gi}" value="${c.id}" ${ci === 0 ? "checked" : ""}> <span><b>${x(c.name)}</b>${L.demo(c)} <small class="muted">#${c.id} · ${x([c.phone, c.email, c.doc_number].filter(Boolean).join(" · "))} · alta ${date(c.created_at)}</small><br><small>${c.sales} venta(s) · ${c.reservations} reserva(s) · ${c.leads} consulta(s)</small></span></label>`).join("")}
+        <button class="btn small" data-merge="${gi}">Fusionar en la ficha elegida</button></div>`).join("")}` : `<p>No se encontraron clientes duplicados. 👍</p>`,
+      onOpen: (mo, close) => $$("[data-merge]", mo).forEach(b => b.addEventListener("click", async () => {
+        const gi = Number(b.dataset.merge); const g = d.groups[gi]; const keep = Number($(`input[name=keep${gi}]:checked`, mo).value);
+        const others = g.customers.filter(c => c.id !== keep); const k = g.customers.find(c => c.id === keep);
+        if (!await L.confirm(`Se fusionarán ${others.map(c => x(c.name) + " #" + c.id).join(", ")} en <b>${x(k.name)} #${k.id}</b>. Esta acción mueve sus registros y no se deshace con un botón (queda el detalle en Actividad).`, { ok: "Fusionar", danger: true })) return;
+        try { for (const o of others) await L.post(`/api/customers/${keep}/merge`, { from_id: o.id }); L.toast("Clientes fusionados"); close(); L.render(); } catch (e) { L.fail(e); }
+      })) });
+  }
+
+  // Recibo interno reimprimible desde Caja, la venta o el cliente. El saldo es el de la operación a la fecha del cobro.
+  async function printReceipt(movId) {
+    let d; try { d = await L.post(`/api/movements/${movId}/receipt`); } catch (e) { return L.fail(e); }
+    const mv = d.movement, c = d.customer || {};
+    const rows = [["Medio de pago", x(mv.method || "—")], ["Cuenta", x(mv.account_name || "—")], ["Referencia", x(mv.reference || "—")]];
+    if (d.vehicle) rows.push(["Unidad", `${x(d.vehicle.title)} ${d.vehicle.year || ""} · ${x(d.vehicle.plate || d.vehicle.code || "")}`]);
+    if (d.installment) rows.push(["Cuota", `N° ${d.installment.number} · vence ${date(d.installment.due_date)} · ${money(d.installment.amount, mv.currency)}`]);
+    if (d.reservation && !d.sale) rows.push(["Reserva", `N° ${String(d.reservation.id).padStart(5, "0")} · vence ${date(d.reservation.expires_at)}${d.reservation.agreed_price ? " · precio acordado " + money(d.reservation.agreed_price, d.reservation.currency) : ""}`]);
+    if (d.sale) {
+      const sl = d.sale;
+      rows.push(["Operación", `${x(sl.number)} del ${date(sl.date)}${sl.status === "anulada" ? " (ANULADA)" : ""}`]);
+      rows.push(["Total de la operación", money(sl.total_due, sl.currency) + (sl.interest ? ` <small>(incluye ${money(sl.interest, sl.currency)} de interés)</small>` : "")]);
+      if (sl.trade_in) rows.push(["Parte de pago", money(sl.trade_in, sl.currency)]);
+      rows.push(["Cobrado a esta fecha", money(sl.collected_to_date, sl.currency)]);
+      rows.push(["Saldo luego de este pago", `<b>${money(Math.max(0, sl.balance_at_date), sl.currency)}</b>`]);
+      if (Math.abs(sl.balance_now - sl.balance_at_date) > 0.009) rows.push(["Saldo actual", money(Math.max(0, sl.balance_now), sl.currency)]);
+      if (!sl.same_currency) rows.push(["Nota", "El pago se recibió en una moneda distinta a la de la operación y no se descuenta automáticamente del saldo."]);
+    }
+    const num = String(d.receipt.number).padStart(6, "0");
+    L.print("Recibo " + num, `<h2>Recibo interno N° ${num} — ${d.receipt.duplicate ? "DUPLICADO" : "ORIGINAL"}</h2><p>Fecha del pago: ${date(mv.date)}${d.receipt.duplicate ? ` · emitido originalmente el ${L.date(d.receipt.issued_at)}` : ""}</p>
+      <p>Recibimos de <b>${x(c.name || "—")}</b>${c.doc_number ? ` (${x([c.doc_type, c.doc_number].filter(Boolean).join(" "))})` : ""} la suma de <b>${money(mv.amount, mv.currency, true)}</b> en concepto de: ${x(mv.concept)}.</p>
+      <table><tbody>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("")}</tbody></table>
+      <div class="sig"><div>Firma del cliente</div><div>Recibí conforme — ${x(L.meta.settings.business.name)}</div></div>`);
+  }
+  L.printReceipt = printReceipt;
 
   // ---------- Cuotas y cobranzas ----------
   L.views.cuotas = async r => {
@@ -516,12 +629,18 @@
         ${["vencidas", "proximas"].includes(f) && d.rows.some(i => i.customer_phone && i.balance > 0.009) ? `<button class="btn small ghost" data-bulk>Recordar a todos por WhatsApp</button>` : ""}</div>
       ${L.table(d.rows, [{ l: "Vence", f: i => `<span class="${i.status === "vencida" ? "neg" : ""}">${date(i.due_date)}</span>` }, { l: "Cliente", f: i => `<a href="#/cliente/${i.customer_id}">${x(i.customer_name)}</a><br><small>${x(i.customer_phone || "")}</small>` },
         { l: "Operación", f: i => `<a href="#/venta/${i.sale_id}">${x(i.sale_number)}</a> · ${x(i.vehicle_title)}` }, { l: "Cuota", f: i => `${i.number}/${i.count}` }, { l: "Importe", cls: "r", f: i => money(i.amount, i.currency) }, { l: "Pagado", cls: "r", f: i => money(i.paid, i.currency) },
-        { l: "Saldo", cls: "r", f: i => `<b>${money(i.balance, i.currency)}</b>` }, { l: "Estado", f: i => L.badge({ pagada: "Pagada", parcial: "Parcial", pendiente: "Pendiente", vencida: `Vencida ${i.days_overdue} d` }[i.status], { pagada: "green", parcial: "amber", pendiente: "gray", vencida: "red" }[i.status]) },
-        { l: "", f: i => `${i.balance > 0.009 && L.can("installments.write") ? `<button class="btn small" data-cobrar="${i.id}">Cobrar</button>` : ""} ${i.customer_phone && i.balance > 0.009 ? `<a class="link small" target="_blank" rel="noopener" href="${x(waUrl(i.customer_phone, L.tpl("recordatorio_cuota", { nombre: L.first(i.customer_name), detalle: `cuota ${i.number}/${i.count} de ${money(i.balance, i.currency)} ${i.status === "vencida" ? "venció" : "vence"} el ${date(i.due_date)}`, total: money(i.balance, i.currency) })))}">Recordar</a>` : ""}` }],
+        { l: "Saldo", cls: "r", f: i => `<b>${money(i.balance, i.currency)}</b>` }, { l: "Estado", f: i => (i.last_reminder_at && i.balance > 0.009 ? `<small class="muted" title="Último recordatorio">Avisado ${L.dt(i.last_reminder_at)}</small><br>` : "") + L.badge({ pagada: "Pagada", parcial: "Parcial", pendiente: "Pendiente", vencida: `Vencida ${i.days_overdue} d` }[i.status], { pagada: "green", parcial: "amber", pendiente: "gray", vencida: "red" }[i.status]) },
+        { l: "", f: i => `${i.balance > 0.009 && L.can("installments.write") ? `<button class="btn small" data-cobrar="${i.id}">Cobrar</button>` : ""} ${i.customer_phone && i.balance > 0.009 ? `<a class="link small" data-remind="${i.customer_id}" data-remind-det="${x(`cuota ${i.number}/${i.count} de ${money(i.balance, i.currency)}`)}" target="_blank" rel="noopener" href="${x(waUrl(i.customer_phone, L.tpl("recordatorio_cuota", { nombre: L.first(i.customer_name), detalle: `cuota ${i.number}/${i.count} de ${money(i.balance, i.currency)} ${i.status === "vencida" ? "venció" : "vence"} el ${date(i.due_date)}`, total: money(i.balance, i.currency) })))}">Recordar</a>` : ""}` }],
         { empty: f === "vencidas" ? "No hay cuotas vencidas. 👍" : "Sin cuotas." })}</div>`;
   };
   const cuotasTabs = tab => `<nav class="tabs"><a href="#/cuotas" class="${tab === "cuotas" ? "on" : ""}">Cuotas</a><a href="#/cuotas?tab=saldos" class="${tab === "saldos" ? "on" : ""}">Saldos por operación</a></nav>`;
+  // Registra en el historial del cliente cada recordatorio de cuotas abierto en WhatsApp.
+  L.bindReminders = root => $$("[data-remind]", root).forEach(a => a.addEventListener("click", () => {
+    if (!L.can("leads.write")) return;
+    L.post("/api/activities", { customer_id: Number(a.dataset.remind), type: "whatsapp", note: `Recordatorio de cuotas por WhatsApp: ${a.dataset.remindDet}` }).catch(() => {});
+  }));
   L.views.cuotas.after = m => {
+    L.bindReminders(m);
     $$("[data-f]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ filter: b.dataset.f })));
     $("[data-bulk]", m)?.addEventListener("click", () => {
       // Agrupa por cliente: un mensaje por persona con todas sus cuotas de esta vista.
@@ -531,11 +650,11 @@
         const c = list[0]; const total = {};
         list.forEach(i => { total[i.currency] = (total[i.currency] || 0) + i.balance; });
         const det = list.map(i => `cuota ${i.number}/${i.count} (${money(i.balance, i.currency)}, ${i.status === "vencida" ? "venció" : "vence"} el ${date(i.due_date)})`).join("; ");
-        return { c, url: L.waUrl(c.customer_phone, L.tpl("recordatorio_cuota", { nombre: L.first(c.customer_name), detalle: det, total: L.moneyMap(total) })), n: list.length, total };
+        return { c, det, url: L.waUrl(c.customer_phone, L.tpl("recordatorio_cuota", { nombre: L.first(c.customer_name), detalle: det, total: L.moneyMap(total) })), n: list.length, total };
       });
       L.modal({ title: `Recordatorios (${items.length} cliente/s)`, body: `<p class="muted small">Abrí cada enlace: WhatsApp se abre con el mensaje listo para enviar. No se envía nada automáticamente.</p>
-        <ul class="docs">${items.map(it => `<li><a class="btn small wa" target="_blank" rel="noopener" href="${x(it.url)}" data-sent>Enviar</a> <b>${x(it.c.customer_name)}</b> · ${it.n} cuota(s) · ${L.moneyMap(it.total)}</li>`).join("")}</ul>`,
-        onOpen: mo => $$("[data-sent]", mo).forEach(a => a.addEventListener("click", () => { a.textContent = "Abierto ✓"; a.classList.add("ghost"); })) });
+        <ul class="docs">${items.map(it => `<li><a class="btn small wa" target="_blank" rel="noopener" href="${x(it.url)}" data-sent data-remind="${it.c.customer_id}" data-remind-det="${x(it.det)}">Enviar</a> <b>${x(it.c.customer_name)}</b> · ${it.n} cuota(s) · ${L.moneyMap(it.total)}</li>`).join("")}</ul>`,
+        onOpen: mo => { L.bindReminders(mo); $$("[data-sent]", mo).forEach(a => a.addEventListener("click", () => { a.textContent = "Abierto ✓"; a.classList.add("ghost"); })); } });
     });
     $$("[data-cobrar]", m).forEach(b => b.addEventListener("click", async () => {
       const i = L._inst.find(z => z.id === Number(b.dataset.cobrar)); const s = await L.get("/api/sales/" + i.sale_id);
@@ -559,7 +678,7 @@
     if (tab === "proveedores") {
       const d = await L.get("/api/providers"); L._provs = d.rows;
       return `<div class="page">${head}${tabs}<div class="actions">${L.can("providers.write") ? `<button class="btn small" data-new-prov>+ Proveedor</button>` : ""}</div>
-        ${L.table(d.rows, [{ l: "Proveedor", f: p => `<strong>${x(p.name)}</strong>${L.demo(p)}<br><small>${x(p.category || "")}</small>` }, { l: "Contacto", f: p => `${x(p.phone || "")} ${x(p.email || "")}` }, { l: "CUIT", k: "cuit" }, { l: "Saldo a pagar", cls: "r", f: p => L.moneyMap(p.balance, "—") }, { l: "", f: p => L.can("providers.write") ? `<button class="link small" data-edit-prov="${p.id}">Editar</button>` : "" }], { empty: "Sin proveedores." })}</div>`;
+        ${L.table(d.rows, [{ l: "Proveedor", f: p => `<strong>${x(p.name)}</strong>${L.demo(p)}<br><small>${x(p.category || "")}</small>` }, { l: "Contacto", f: p => `${x(p.phone || "")} ${x(p.email || "")}` }, { l: "CUIT", k: "cuit" }, { l: "Saldo a pagar", cls: "r", f: p => L.moneyMap(p.balance, "—") }, { l: "", f: p => L.can("providers.write") ? `<button class="link small" data-edit-prov="${p.id}">Editar</button>` : "" }], { onRow: p => "#/proveedor/" + p.id, empty: "Sin proveedores." })}</div>`;
     }
     if (tab === "cuentas") {
       const d = await L.get("/api/accounts"); L._accs = d.rows;
@@ -584,7 +703,7 @@
       ${L.table(d.rows, [{ l: "Fecha", f: mv => date(mv.date) }, { l: "Categoría", f: mv => L.badge(mv.category, mv.type === "ingreso" ? "green" : "red") + L.demo(mv) }, { l: "Concepto", f: mv => `${x(mv.concept)}<br><small class="muted">${x([mv.customer_name, mv.provider_name, mv.vehicle_code, mv.sale_number, mv.reference].filter(Boolean).join(" · "))}</small>` },
         { l: "Cuenta", f: mv => x(mv.account_name || "—") + `<br><small>${x(mv.method || "")}</small>` }, { l: "Importe", cls: "r", f: mv => `<b class="${mv.type === "ingreso" ? "ok-t" : "neg"}">${mv.type === "egreso" ? "− " : ""}${money(mv.amount, mv.currency)}</b>` },
         { l: "Registró", f: mv => `<small>${x(mv.user_name || "")}</small>` }, { l: "Concil.", f: mv => L.can("cash.write") ? `<input type="checkbox" data-rec="${mv.id}" ${mv.reconciled ? "checked" : ""} aria-label="Conciliado">` : (mv.reconciled ? "✓" : "") },
-        { l: "", f: mv => L.can("cash.write") ? `<button class="link danger small" data-void="${mv.id}">Anular</button>` : "" }], { empty: "Sin movimientos con estos filtros." })}</div>`;
+        { l: "", f: mv => `<span class="wrap-row">${mv.type === "ingreso" && (mv.customer_id || mv.sale_id || mv.reservation_id) ? `<button class="link small" data-receipt="${mv.id}">Recibo</button>` : ""}${L.can("cash.write") ? ` <button class="link danger small" data-void="${mv.id}">Anular</button>` : ""}</span>` }], { empty: "Sin movimientos con estos filtros." })}</div>`;
   };
   L.views.caja.after = (m, r) => {
     $("[data-mov]", m)?.addEventListener("click", () => L.actions.newMovement());
@@ -599,6 +718,7 @@
       const reason = await L.confirm(`Anular ${x(mv.category)} de ${money(mv.amount, mv.currency)}. Si está vinculado a una venta o cuota, el saldo se recalcula.`, { danger: true, ok: "Anular", input: "Motivo" });
       if (reason) L.post(`/api/movements/${mv.id}/void`, { reason }).then(() => { L.toast("Movimiento anulado"); L.render(); }, L.fail);
     }));
+    $$("[data-receipt]", m).forEach(b => b.addEventListener("click", () => printReceipt(Number(b.dataset.receipt))));
     $$("[data-pay]", m).forEach(b => b.addEventListener("click", () => L.actions.payExpense(L._pay.find(e => e.id === Number(b.dataset.pay)))));
     const provForm = (p = {}) => L.formModal({ title: p.id ? "Editar proveedor" : "Nuevo proveedor", fields: `<div class="grid2">${fld("name", "Nombre", p.name, { required: true })}${fld("category", "Rubro", p.category, { list: "dl-pc" })}${fld("phone", "Teléfono", p.phone, { type: "tel" })}${fld("email", "Email", p.email, { type: "email" })}${fld("cuit", "CUIT", p.cuit)}</div><datalist id="dl-pc">${L.meta.settings.lists.expense_categories.map(c => `<option>${x(c)}</option>`).join("")}</datalist>${fld("notes", "Notas", p.notes, { type: "textarea", full: true })}`,
       submit: async d => { if (p.id) await L.put("/api/providers/" + p.id, d); else await L.post("/api/providers", d); L.toast("Proveedor guardado"); L.render(); } });

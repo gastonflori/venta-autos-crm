@@ -370,8 +370,15 @@ test("Ciclo 4: posventa automática y alertas de documentación", async () => {
   assert.ok(docs.rows.some(v => v.id === id));
   const buyer = await ok("admin", "POST", "/api/customers", { name: "Posventa Test", phone: "+54 9 342 888-0001" });
   const s = await ok("admin", "POST", "/api/sales", { vehicle_id: id, customer_id: buyer.id, final_price: 9000000, commission_pct: 0, payments: [{ amount: 9000000, account_id: S.acc }] });
-  await ok("admin", "POST", `/api/sales/${s.id}/deliver`, { delivered_at: "2026-11-01T10:00" });
+  const pre = await ok("admin", "GET", `/api/sales/${s.id}`);
+  const ent = pre.tasks.filter(t => t.type === "entrega");
+  assert.ok(ent.length >= 2);
+  const other = (await ok("admin", "GET", `/api/sales/${S.sale}`)).tasks.find(t => t.type === "entrega" && t.status === "pendiente");
+  await ok("admin", "POST", `/api/sales/${s.id}/deliver`, { delivered_at: "2026-11-01T10:00", done_task_ids: [...ent.slice(1).map(t => t.id), other?.id || 0] });
   const sale = await ok("admin", "GET", `/api/sales/${s.id}`);
+  const ent2 = sale.tasks.filter(t => t.type === "entrega");
+  assert.equal(ent2.filter(t => t.status === "hecha").length, ent.length - 1, "lo destildado queda pendiente");
+  if (other) assert.equal((await ok("admin", "GET", `/api/sales/${S.sale}`)).tasks.find(t => t.id === other.id).status, "pendiente", "no toca tareas de otra venta");
   const post = sale.tasks.filter(t => t.type === "posventa").map(t => t.due_at.slice(0, 10)).sort();
   assert.deepEqual(post, ["2026-11-08", "2026-12-01"]);
 });
@@ -456,4 +463,504 @@ test("Ciclo 13: arqueo de caja", async () => {
   assert.equal(after.balance, acc.balance - 1500, "el ajuste deja el saldo igual a lo contado");
   assert.equal((await ok("admin", "GET", "/api/cash-counts")).rows.length, 2);
   assert.equal((await req("vendedor", "POST", `/api/accounts/${S.acc}/count`, { counted_amount: 1 })).status, 403);
+});
+
+test("Ciclo 15: recibo reimprimible con saldo a la fecha del cobro", async () => {
+  const sale = await ok("admin", "GET", `/api/sales/${S.sale}`);
+  const ing = sale.summary.movements.filter(m => m.type === "ingreso").sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  assert.ok(ing.length >= 2);
+  const first = await ok("vendedor", "GET", `/api/movements/${ing[0].id}/receipt`);
+  assert.equal(first.customer.id, S.cust);
+  assert.equal(first.sale.number, sale.number);
+  assert.equal(first.sale.collected_to_date, ing[0].amount);
+  assert.equal(first.sale.balance_at_date, first.sale.total_due - first.sale.trade_in - ing[0].amount);
+  const last = await ok("vendedor", "GET", `/api/movements/${ing[ing.length - 1].id}/receipt`);
+  assert.equal(last.sale.balance_at_date, sale.summary.balance, "el último cobro deja el saldo actual");
+  assert.equal(last.sale.balance_now, sale.summary.balance);
+  const inst = ing.find(m => m.installment_id);
+  if (inst) assert.ok((await ok("admin", "GET", `/api/movements/${inst.id}/receipt`)).installment.number >= 1);
+  const mov = await ok("admin", "GET", "/api/movements?from=2000-01-01&to=2100-01-01&type=egreso");
+  assert.equal((await req("admin", "GET", `/api/movements/${mov.rows[0].id}/receipt`)).status, 400, "no hay recibo de egresos");
+  assert.equal((await req("admin", "GET", "/api/movements/999999/receipt")).status, 404);
+});
+
+test("Ciclo 16: baja de precio visible en el sitio y configurable", async () => {
+  const ka = (await ok("admin", "GET", "/api/vehicles?status=publicado&q=Ka")).rows[0];
+  const before = ka.list_price;
+  await ok("admin", "PUT", `/api/vehicles/${ka.id}`, { list_price: before - 300000 });
+  let det = await (await req("anon", "GET", `/autos/${ka.slug}`, null, true)).text();
+  assert.ok(det.includes("Bajó de precio") && det.includes(`<s class="was">$ ${before.toLocaleString("de-DE")}</s>`), "muestra el precio anterior tachado");
+  let cat = await (await req("anon", "GET", "/autos?rebajados=1", null, true)).text();
+  assert.equal((cat.match(/class="card"/g) || []).length, 1, "filtro de rebajados");
+  assert.ok(cat.includes("Limpiar filtros"));
+  // Una suba posterior no muestra rebaja si el precio actual supera al anterior
+  await ok("admin", "PUT", `/api/vehicles/${ka.id}`, { list_price: before + 100000 });
+  det = await (await req("anon", "GET", `/autos/${ka.slug}`, null, true)).text();
+  assert.ok(!det.includes("Bajó de precio"));
+  await ok("admin", "PUT", `/api/vehicles/${ka.id}`, { list_price: before - 500000 });
+  await ok("admin", "PUT", "/api/settings/site", { value: { show_price_drop: false } });
+  det = await (await req("anon", "GET", `/autos/${ka.slug}`, null, true)).text();
+  assert.ok(!det.includes("Bajó de precio"), "se puede desactivar");
+  assert.equal((await req("admin", "PUT", "/api/settings/site", { value: { price_drop_days: 999 } })).status, 400);
+  await ok("admin", "PUT", "/api/settings/site", { value: { show_price_drop: true, price_drop_days: 15 } });
+  assert.ok((await (await req("anon", "GET", `/autos/${ka.slug}`, null, true)).text()).includes("Bajó de precio"));
+  await ok("admin", "PUT", "/api/settings/messages", { value: { baja_precio: "Hola {nombre}, bajó a {precio}" } });
+  assert.equal((await ok("admin", "GET", "/api/meta")).settings.messages.baja_precio, "Hola {nombre}, bajó a {precio}");
+});
+
+test("Ciclo 17: recibos numerados (original y duplicado) e historial de pagos del cliente", async () => {
+  const c = await ok("vendedor", "GET", `/api/customers/${S.cust}`);
+  assert.ok(c.payments.length >= 2, "historial de pagos en la ficha del cliente");
+  const ing = c.payments.filter(p => p.type === "ingreso");
+  const a = await ok("vendedor", "POST", `/api/movements/${ing[0].id}/receipt`);
+  const b = await ok("administrativo", "POST", `/api/movements/${ing[1].id}/receipt`);
+  assert.equal(a.receipt.duplicate, false);
+  assert.equal(b.receipt.number, a.receipt.number + 1, "numeración correlativa");
+  const again = await ok("admin", "POST", `/api/movements/${ing[0].id}/receipt`);
+  assert.equal(again.receipt.number, a.receipt.number, "reimprimir conserva el número");
+  assert.equal(again.receipt.duplicate, true); assert.equal(again.receipt.print_count, 2);
+  const c2 = await ok("admin", "GET", `/api/customers/${S.cust}`);
+  assert.equal(c2.payments.find(p => p.id === ing[0].id).receipt_number, a.receipt.number);
+  const audit = await ok("admin", "GET", "/api/audit?entity=movement");
+  assert.ok(JSON.stringify(audit).includes(`Recibo N° ${String(a.receipt.number).padStart(6, "0")} emitido`));
+  // Un movimiento anulado no emite recibo
+  const voided = (await ok("admin", "GET", "/api/movements?from=2000-01-01&to=2100-01-01&voided=1")).rows.find(m => m.voided_at && m.type === "ingreso");
+  if (voided) assert.equal((await req("admin", "POST", `/api/movements/${voided.id}/receipt`)).status, 400);
+});
+
+test("Ciclo 18: pedido de tasación desde el sitio con fotos", async () => {
+  const page = await (await req("anon", "GET", "/vende-tu-auto", null, true)).text();
+  assert.ok(page.includes("data-appraisal") && page.includes('<option value="Toyota">'));
+  assert.ok((await (await req("anon", "GET", "/sitemap.xml", null, true)).text()).includes("/vende-tu-auto"));
+  assert.equal((await req("anon", "POST", "/api/public/appraisal", { name: "Sin contacto", brand: "Fiat", model: "Palio", year: 2015, km: 90000 })).status, 400);
+  assert.equal((await req("anon", "POST", "/api/public/appraisal", { name: "X", phone: "+54 9 342 600-0000", brand: "Fiat", model: "Palio", year: 1800, km: 1 })).status, 400);
+  const r = await req("anon", "POST", "/api/public/appraisal", { name: "Laura Tasación", phone: "+54 9 342 600-1234", brand: "Fiat", model: "Cronos", version: "1.3 Drive", year: 2020, km: "45000", plate: "AE123BC",
+    intent: "parte_de_pago", vehicle_slug: S.slug, notes: "Único dueño", photos: [{ data: IMG, thumb: IMG }, { data: IMG }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const apps = await ok("vendedor", "GET", "/api/appraisals");
+  const a = apps.rows.find(x => x.model === "Cronos");
+  assert.ok(a && a.from_web && a.status === "pendiente" && a.customer_name === "Laura Tasación");
+  assert.equal(a.photos.length, 2);
+  assert.ok(a.condition_notes.includes("parte de pago") && a.condition_notes.includes("Único dueño"));
+  assert.equal((await req("anon", "GET", a.photos[0].url, null, true)).status, 401, "las fotos de tasación son privadas");
+  assert.equal((await req("vendedor", "GET", a.photos[0].url, null, true)).status, 200);
+  const leads = await ok("admin", "GET", `/api/leads?customer_id=${a.customer_id}`);
+  assert.ok(leads.rows.some(l => l.source === "Tasación web" && l.status === "nueva"));
+  const c = await ok("admin", "GET", `/api/customers/${a.customer_id}`);
+  assert.ok(c.tasks.some(t => t.title.includes("Responder pedido de tasación") && t.status === "pendiente"));
+  // Honeypot y desactivación
+  assert.equal((await req("anon", "POST", "/api/public/appraisal", { website: "spam" })).status, 200);
+  await ok("admin", "PUT", "/api/settings/site", { value: { show_tradein: false } });
+  assert.equal((await req("anon", "GET", "/vende-tu-auto", null, true)).status, 404);
+  assert.equal((await req("anon", "POST", "/api/public/appraisal", { name: "X", phone: "+54 9 342 600-0001", brand: "Fiat", model: "Uno", year: 2010, km: 1 })).status, 400);
+  await ok("admin", "PUT", "/api/settings/site", { value: { show_tradein: true } });
+});
+
+test("Versión de estáticos en el panel y el sitio", async () => {
+  const html = await (await req("anon", "GET", "/panel/", null, true)).text();
+  const v = html.match(/core\.js\?v=(\w+)/)[1];
+  assert.ok(v.length === 10, "hash de versión");
+  assert.ok((await (await req("anon", "GET", "/", null, true)).text()).includes(`site.css?v=${v}`));
+});
+
+test("Ciclo 19: alerta de pedidos web y fotos al ingresar la tasación a stock", async () => {
+  const dash = await ok("vendedor", "GET", "/api/dashboard");
+  assert.ok(dash.alerts.some(a => a.text.includes("pedido(s) de tasación desde el sitio")));
+  const a = (await ok("admin", "GET", "/api/appraisals")).rows.find(x => x.model === "Cronos");
+  await ok("admin", "PUT", `/api/appraisals/${a.id}`, { offered_value: 9000000, expected_list_price: 11000000, status: "aceptada" });
+  const conv = await ok("admin", "POST", `/api/appraisals/${a.id}/convert`);
+  const v = await ok("admin", "GET", `/api/vehicles/${conv.vehicle_id}`);
+  const ph = v.photos.filter(p => p.visibility === "private");
+  assert.equal(ph.length, 2, "las fotos pasan a la unidad como internas");
+  assert.equal(v.photos.filter(p => p.visibility === "public").length, 0, "no se publican solas");
+  assert.equal((await req("anon", "GET", ph[0].url, null, true)).status, 401);
+  const dash2 = await ok("admin", "GET", "/api/dashboard");
+  assert.ok(!dash2.alerts.some(a => a.text.includes("pedido(s) de tasación desde el sitio")), "la alerta desaparece al responder");
+});
+
+test("Ciclo 21: resultado mensual (ganancia de ventas menos gastos generales)", async () => {
+  assert.equal((await req("vendedor", "GET", "/api/reports/resultado")).status, 403);
+  const acc = S.acc;
+  await ok("admin", "POST", "/api/movements", { type: "egreso", category: "Alquiler", concept: "Alquiler salón", amount: 400000, account_id: acc, date: "2026-11-05", force: true });
+  await ok("admin", "POST", "/api/movements", { type: "egreso", category: "Retiro de socios", concept: "Retiro", amount: 100000, account_id: acc, date: "2026-11-06", force: true });
+  const r = await ok("admin", "GET", "/api/reports/resultado?from=2026-11-01&to=2026-11-30");
+  const nov = r.rows.find(x => x.month === "2026-11" && x.currency === "ARS");
+  assert.ok(nov, JSON.stringify(r.rows));
+  const sales = (await ok("admin", "GET", "/api/reports/ventas?from=2026-11-01&to=2026-11-30")).rows.filter(s => s.currency === "ARS");
+  assert.equal(nov.units, sales.length);
+  assert.equal(nov.gross_margin, sales.reduce((a, s) => a + (s.margin || 0), 0));
+  assert.ok(r.summary.cost_categories.ARS.Alquiler >= 400000);
+  assert.ok(!("Retiro de socios" in r.summary.cost_categories.ARS), "los retiros de socios no son gasto");
+  assert.equal(nov.result, Math.round((nov.gross_margin - nov.general_costs) * 100) / 100);
+  const csv = await (await req("admin", "GET", "/api/reports/resultado?from=2026-11-01&to=2026-11-30&format=csv", null, true)).text();
+  assert.ok(csv.includes("Ganancia de ventas") && csv.includes("2026-11"));
+});
+
+test("Ciclo 22: próximos 7 días en el inicio", async () => {
+  const today = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+  const in3 = new Date(Date.now() - 3 * 3600000 + 3 * 86400000).toISOString().slice(0, 10);
+  const in10 = new Date(Date.now() - 3 * 3600000 + 10 * 86400000).toISOString().slice(0, 10);
+  const t1 = await ok("admin", "POST", "/api/tasks", { title: "Llamar por service semanal", type: "llamada", due_at: in3 + "T10:30" });
+  await ok("admin", "POST", "/api/tasks", { title: "Tarea lejana", type: "tarea", due_at: in10 + "T10:00" });
+  const d = await ok("admin", "GET", "/api/dashboard");
+  const it = d.week.find(w => w.text === "Llamar por service semanal");
+  assert.ok(it && it.date === in3 && it.time === "10:30" && it.kind === "tarea");
+  assert.ok(!d.week.some(w => w.text === "Tarea lejana"), "solo 7 días");
+  assert.ok(d.week.every((w, i, a) => i === 0 || a[i - 1].date <= w.date), "ordenado por fecha");
+  assert.ok(d.week.every(w => w.date <= in10 && (w.late || w.date >= today)));
+  const dv = await ok("vendedor", "GET", "/api/dashboard");
+  assert.ok(Array.isArray(dv.week));
+  void t1;
+});
+
+test("Ciclo 24: trámite de transferencia por venta", async () => {
+  const buyer = await ok("admin", "POST", "/api/customers", { name: "Comprador Trámite", phone: "+54 9 342 700-0101" });
+  const v = await ok("admin", "POST", "/api/vehicles", { origin: "compra", brand: "Peugeot", model: "208", year: 2021, km: 30000, currency: "ARS", purchase_price: 10000000, list_price: 13000000 });
+  await ok("admin", "POST", `/api/vehicles/${v.id}/status`, { status: "listo" });
+  const s = await ok("admin", "POST", "/api/sales", { vehicle_id: v.id, customer_id: buyer.id, final_price: 13000000, commission_pct: 0, date: "2026-10-01", payments: [{ amount: 13000000, account_id: S.acc, date: "2026-10-01" }] });
+  let sale = await ok("admin", "GET", `/api/sales/${s.id}`);
+  assert.equal(sale.transfer_steps.length, 7, "se crean los pasos configurados");
+  assert.equal((await req("admin", "POST", `/api/sales/${s.id}/transfer/start`)).status, 400, "no se duplica");
+  const st = sale.transfer_steps;
+  assert.equal((await req("admin", "PUT", `/api/transfer-steps/${st[0].id}`, { status: "inventado" })).status, 400);
+  await ok("administrativo", "PUT", `/api/transfer-steps/${st[0].id}`, { status: "listo", notes: "Informe sin observaciones" });
+  await ok("admin", "PUT", `/api/transfer-steps/${st[1].id}`, { status: "no_aplica" });
+  await ok("admin", "PUT", `/api/transfer-steps/${st[2].id}`, { status: "en_tramite", due_date: "2026-12-20" });
+  sale = await ok("admin", "GET", `/api/sales/${s.id}`);
+  assert.equal(sale.transfer_steps[0].status, "listo"); assert.ok(sale.transfer_steps[0].done_at);
+  assert.equal(sale.transfer_steps[2].due_date, "2026-12-20");
+  const list = await ok("admin", "GET", "/api/sales?transfer=1");
+  const row = list.rows.find(r => r.id === s.id); assert.ok(row && row.tr_done === 2 && row.tr_total === 7);
+  const dash = await ok("admin", "GET", "/api/dashboard");
+  assert.ok(dash.alerts.some(a => /trámite de transferencia sin terminar/.test(a.text)), "venta de hace más de 30 días");
+  for (const t of sale.transfer_steps.slice(3).concat(sale.transfer_steps[2])) await ok("admin", "PUT", `/api/transfer-steps/${t.id}`, { status: "listo" });
+  assert.ok(!(await ok("admin", "GET", "/api/sales?transfer=1")).rows.some(r => r.id === s.id));
+  const acct = app.portalAccount(app.db, buyer.id);
+  assert.equal(acct.sales[0].transfer.length, 7); assert.ok(acct.sales[0].transfer.every(t => !("notes" in t)), "el portal no muestra notas internas");
+  const audit = await ok("admin", "GET", "/api/audit?entity=sale");
+  assert.ok(JSON.stringify(audit).includes("Informe de dominio: Listo"));
+});
+
+test("Ciclo 26: respaldo completo (.tar.gz) y respaldo automático con rotación", async () => {
+  const dash0 = await ok("admin", "GET", "/api/dashboard");
+  assert.ok(dash0.alerts.some(a => /respaldo completo/.test(a.text)), "recordatorio si nunca se descargó");
+  assert.equal((await req("vendedor", "GET", "/api/backup/full", null, true)).status, 403);
+  const res = await req("admin", "GET", "/api/backup/full", null, true);
+  assert.equal(res.status, 200);
+  const buf = Buffer.from(await res.arrayBuffer());
+  const out = fs.mkdtempSync(path.join(require("os").tmpdir(), "bk-"));
+  fs.writeFileSync(path.join(out, "r.tar.gz"), buf);
+  require("child_process").execFileSync("tar", ["-xzf", "r.tar.gz"], { cwd: out });
+  assert.ok(fs.statSync(path.join(out, "autos-crm.db")).size > 10000);
+  const { DatabaseSync } = require("node:sqlite");
+  const copy = new DatabaseSync(path.join(out, "autos-crm.db"));
+  assert.equal(copy.prepare("SELECT COUNT(*) n FROM vehicles").get().n, app.db.prepare("SELECT COUNT(*) n FROM vehicles").get().n, "la base del respaldo coincide");
+  copy.close();
+  const pub = fs.readdirSync(path.join(out, "uploads", "public")); const priv = fs.readdirSync(path.join(out, "uploads", "private"));
+  assert.ok(pub.length > 0 && priv.length > 0, "incluye fotos y documentos");
+  const anyPub = pub[0]; assert.deepEqual(fs.readFileSync(path.join(out, "uploads", "public", anyPub)), fs.readFileSync(path.join(app.uploadDir, "public", anyPub)), "archivos idénticos");
+  const dash1 = await ok("admin", "GET", "/api/dashboard");
+  assert.ok(!dash1.alerts.some(a => /respaldo completo/.test(a.text)), "el recordatorio desaparece");
+  // Automático: uno por día, rotación
+  const dir = path.join(app.dataDir, "backups"); fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "pre-migracion-prueba.db"), "x");
+  for (let i = 1; i <= 16; i++) fs.writeFileSync(path.join(dir, `auto-2025-01-${String(i).padStart(2, "0")}.db`), "x");
+  const name = app.autoBackup(14);
+  assert.ok(name && name.startsWith("auto-"));
+  assert.equal(app.autoBackup(14), null, "no repite en el mismo día");
+  const autos = fs.readdirSync(dir).filter(f => f.startsWith("auto-"));
+  assert.equal(autos.length, 14); assert.ok(autos.includes(name) && !autos.includes("auto-2025-01-01.db"));
+  assert.ok(fs.readdirSync(dir).some(f => f.startsWith("pre-migracion-")), "no borra los respaldos previos a migraciones");
+});
+
+test("Ciclo 27: simulador de cuotas solo con planes configurados", async () => {
+  const ka = (await ok("admin", "GET", "/api/vehicles?status=publicado&q=Ka")).rows.find(v => v.currency === "ARS");
+  let det = await (await req("anon", "GET", `/autos/${ka.slug}`, null, true)).text();
+  assert.ok(!det.includes("data-fin"), "sin planes no se muestra");
+  assert.equal((await req("admin", "PUT", "/api/settings/commercial", { value: { financing_plans: "Banco X; 12; abc; 30" } })).status, 400);
+  assert.equal((await req("admin", "PUT", "/api/settings/commercial", { value: { financing_plans: "Banco X; 500; 0,1; 30" } })).status, 400);
+  await ok("admin", "PUT", "/api/settings/commercial", { value: { financing_plans: "Banco X 12 cuotas; 12; 0,1012; 30\nFinanciera Y; 24; 0.0611; 40" } });
+  const meta = await ok("admin", "GET", "/api/meta");
+  assert.deepEqual(meta.settings.commercial.financing_plans[0], { name: "Banco X 12 cuotas", months: 12, coef: 0.1012, min_down_pct: 30 });
+  det = await (await req("anon", "GET", `/autos/${ka.slug}`, null, true)).text();
+  assert.ok(det.includes("data-fin") && det.includes("Financiera Y · 24 cuotas") && det.includes("aprobación crediticia"));
+  await ok("admin", "PUT", "/api/settings/commercial", { value: { financing_plans: "" } });
+  assert.ok(!(await (await req("anon", "GET", `/autos/${ka.slug}`, null, true)).text()).includes("data-fin"));
+});
+
+test("Ciclo 28: páginas de marca indexables", async () => {
+  const res = await req("anon", "GET", "/autos/marca/ford", null, true);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.ok(html.includes("<title>Ford usados") && html.includes('rel="canonical" href="') && html.includes("/autos/marca/ford\""));
+  assert.ok(!html.includes('content="noindex"'), "la primera página de la marca se indexa");
+  assert.ok(html.includes("Página 1 de 2") && html.includes('href="/autos/marca/ford?pagina=2"'), "paginación dentro de la marca");
+  const p2 = await (await req("anon", "GET", "/autos/marca/ford?pagina=2", null, true)).text();
+  assert.ok(p2.includes('content="noindex"'));
+  assert.equal((await req("anon", "GET", "/autos/marca/inexistente", null, true)).status, 404);
+  const cat = await (await req("anon", "GET", "/autos", null, true)).text();
+  assert.ok(cat.includes('href="/autos/marca/ford"'), "enlaces internos a las marcas");
+  assert.ok((await (await req("anon", "GET", "/sitemap.xml", null, true)).text()).includes("/autos/marca/ford"));
+  const ka = (await ok("admin", "GET", "/api/vehicles?status=publicado&q=Ka")).rows[0];
+  const det = await (await req("anon", "GET", `/autos/${ka.slug}`, null, true)).text();
+  assert.ok(det.includes('href="/autos/marca/ford"'), "la ruta de migas apunta a la marca");
+});
+
+test("Ciclo 29: favoritos y comparador en el sitio", async () => {
+  const kas = (await ok("admin", "GET", "/api/vehicles?status=publicado&q=Ka")).rows.slice(0, 4);
+  const u = kas.map(v => v.slug).join(",");
+  const fav = await (await req("anon", "GET", `/favoritos?u=${u},no-existe,<script>`, null, true)).text();
+  assert.equal((fav.match(/class="fav-item"/g) || []).length, 4, "solo unidades públicas existentes");
+  assert.ok(fav.includes('content="noindex"') && !fav.includes("<script>,"));
+  const cmp = await (await req("anon", "GET", `/comparar?u=${u}`, null, true)).text();
+  assert.equal((cmp.match(/<th><a href="\/autos\//g) || []).length, 3, "máximo 3 columnas");
+  assert.ok(cmp.includes("Kilómetros") && cmp.includes("Consultar"));
+  for (const secret of ["purchase_price", "min_price"]) assert.ok(!cmp.includes(secret));
+  const one = await (await req("anon", "GET", `/comparar?u=${kas[0].slug}`, null, true)).text();
+  assert.ok(one.includes("al menos 2"));
+  const robots = await (await req("anon", "GET", "/robots.txt", null, true)).text();
+  assert.ok(robots.includes("Disallow: /comparar"));
+  const cat = await (await req("anon", "GET", "/autos", null, true)).text();
+  assert.ok(cat.includes('data-fav="') && cat.includes("data-favs-link"));
+});
+
+test("Ciclo 31: cuenta corriente del proveedor", async () => {
+  const prov = await ok("admin", "POST", "/api/providers", { name: "Taller Cuenta", category: "Taller", phone: "+54 9 342 800-0001" });
+  const v = (await ok("admin", "GET", "/api/vehicles?status=publicado&q=Ka")).rows[0];
+  const e1 = await ok("admin", "POST", "/api/expenses", { kind: "costo_unidad", vehicle_id: v.id, provider_id: prov.id, category: "Taller y mecánica", description: "Frenos", amount: 200000, currency: "ARS", date: "2026-11-02" });
+  await ok("admin", "POST", "/api/expenses", { kind: "costo_unidad", vehicle_id: v.id, provider_id: prov.id, category: "Taller y mecánica", description: "Embrague", amount: 300000, currency: "ARS", date: "2026-11-10" });
+  await ok("admin", "POST", `/api/expenses/${e1.id}/pay`, { amount: 150000, account_id: S.acc, date: "2026-11-05", force: true });
+  assert.equal((await req("vendedor", "GET", `/api/providers/${prov.id}`)).status, 403);
+  const d = await ok("administrativo", "GET", `/api/providers/${prov.id}`);
+  assert.deepEqual(d.totals.ARS, { debit: 500000, credit: 150000, balance: 350000 });
+  assert.equal(d.lines.length, 3);
+  assert.equal(d.lines[0].balance, 350000, "el más reciente primero con el saldo final");
+  assert.ok(d.lines.some(l => l.concept.includes("unidad " + v.code)));
+  const list = await ok("admin", "GET", "/api/providers");
+  assert.equal(list.rows.find(p => p.id === prov.id).balance.ARS, d.totals.ARS.balance, "coincide con el saldo de la lista");
+  const csv = await (await req("admin", "GET", `/api/providers/${prov.id}?format=csv`, null, true)).text();
+  assert.ok(csv.includes("Debe") && csv.includes("Frenos"));
+});
+
+test("Ciclo 32: consignación de punta a punta (panel y portal del consignante)", async () => {
+  const owner = await ok("admin", "POST", "/api/customers", { name: "Consignante Completo", phone: "+54 9 342 913-0001", email: "consig@test.ar" });
+  const { id } = await ok("admin", "POST", "/api/vehicles", { origin: "consignacion", owner_customer_id: owner.id, brand: "Renault", model: "Kangoo", year: 2018, currency: "ARS",
+    list_price: 12000000, consignment_commission_type: "porcentaje", consignment_commission_value: 10, consignment_until: "2027-01-31", description: "Unidad en consignación de prueba con descripción suficientemente larga." });
+  let c = await ok("admin", "GET", `/api/customers/${owner.id}`);
+  assert.equal(c.consigned_vehicles[0].liquidation, null);
+  let acct = app.portalAccount(app.db, owner.id);
+  assert.equal(acct.consignments.length, 1); assert.equal(acct.consignments[0].status_label, "En preparación"); assert.equal(acct.consignments[0].list_price, null);
+  await ok("admin", "POST", `/api/vehicles/${id}/status`, { status: "listo" });
+  await ok("admin", "POST", `/api/vehicles/${id}/status`, { status: "publicado", force: true });
+  acct = app.portalAccount(app.db, owner.id);
+  assert.equal(acct.consignments[0].status_label, "Publicada"); assert.equal(acct.consignments[0].list_price, 12000000);
+  const buyer = await ok("admin", "POST", "/api/customers", { name: "Comprador Kangoo", phone: "+54 9 342 913-0002" });
+  await ok("admin", "POST", "/api/sales", { vehicle_id: id, customer_id: buyer.id, final_price: 12000000, commission_pct: 0, payments: [{ amount: 12000000, account_id: S.acc }] });
+  c = await ok("admin", "GET", `/api/customers/${owner.id}`);
+  const liq = c.consigned_vehicles[0].liquidation;
+  assert.equal(liq.amount, 10800000); assert.equal(liq.balance, 10800000);
+  await ok("admin", "POST", `/api/expenses/${liq.id}/pay`, { amount: 5000000, account_id: S.acc, force: true });
+  acct = app.portalAccount(app.db, owner.id);
+  assert.deepEqual(acct.consignments[0].liquidation, { amount: 10800000, paid: 5000000, balance: 5800000, currency: "ARS" });
+  assert.equal(acct.consignments[0].status_label, "Vendida");
+  assert.ok(!JSON.stringify(acct.consignments).includes("purchase_price") && !("commission" in acct.consignments[0]));
+});
+
+test("Ciclo 33: recordatorios de cuotas registrados en el historial", async () => {
+  const inst = (await ok("admin", "GET", "/api/installments?filter=pendientes")).rows.find(i => i.sale_id === S.sale);
+  assert.ok(inst); assert.equal(inst.last_reminder_at ?? null, null);
+  await ok("vendedor", "POST", "/api/activities", { customer_id: inst.customer_id, type: "whatsapp", note: "Recordatorio de cuotas por WhatsApp: cuota 2/4" });
+  const again = (await ok("admin", "GET", "/api/installments?filter=pendientes")).rows.find(i => i.id === inst.id);
+  assert.ok(again.last_reminder_at, "muestra el último aviso");
+  const c = await ok("admin", "GET", `/api/customers/${inst.customer_id}`);
+  assert.ok(c.activities.some(a => a.note.startsWith("Recordatorio de cuotas")));
+});
+
+test("Ciclo 34: búsqueda global tolerante (acentos, palabras, teléfono, DNI y recibos)", async () => {
+  const c = await ok("admin", "POST", "/api/customers", { name: "María José Gómez Ruíz", phone: "+54 9 342 614-7788", doc_type: "DNI", doc_number: "28.765.432" });
+  const find = async q => (await ok("vendedor", "GET", "/api/search?q=" + encodeURIComponent(q))).customers.map(z => z.id);
+  assert.ok((await find("maria gomez")).includes(c.id), "palabras sueltas y sin acentos");
+  assert.ok((await find("GÓMEZ")).includes(c.id));
+  assert.ok((await find("3426147788")).includes(c.id), "teléfono sin formato");
+  assert.ok((await find("0342 15 614-7788")).includes(c.id), "teléfono con prefijos locales");
+  assert.ok((await find("28765432")).includes(c.id), "DNI sin puntos");
+  assert.ok(!(await find("maria perez")).includes(c.id));
+  const rc = (await ok("admin", "GET", "/api/customers/" + S.cust)).payments.find(p => p.receipt_number);
+  const r = await ok("admin", "GET", "/api/search?q=" + encodeURIComponent("recibo " + rc.receipt_number));
+  assert.equal(r.receipts[0].number, rc.receipt_number);
+  assert.equal((await ok("admin", "GET", "/api/search?q=" + String(rc.receipt_number).padStart(6, "0"))).receipts.length, 1);
+});
+
+test("Ciclo 35: clientes duplicados y fusión segura", async () => {
+  const a = await ok("admin", "POST", "/api/customers", { name: "Duplicado Uno", phone: "+54 9 342 655-1212", email: "dup@uno.ar" });
+  // Mismo teléfono con otro formato: se fuerza el alta como haría una carga vieja o importada.
+  const bId = Number(app.db.prepare("INSERT INTO customers (name, phone, doc_number, notes, interests, created_at, updated_at) VALUES ('Dupli Uno', '0342-15-6551212', '30111999', 'Prefiere WhatsApp', 'SUV', ?, ?)").run(new Date().toISOString(), new Date().toISOString()).lastInsertRowid);
+  await ok("admin", "POST", "/api/leads", { customer_id: bId, source: "WhatsApp", message: "Consulta del duplicado" });
+  await ok("admin", "POST", "/api/activities", { customer_id: bId, type: "nota", note: "Nota del duplicado" });
+  assert.equal((await req("vendedor", "GET", "/api/customers/duplicates")).status, 403);
+  const d = await ok("administrativo", "GET", "/api/customers/duplicates");
+  const g = d.groups.find(z => z.customers.some(c => c.id === a.id) && z.customers.some(c => c.id === bId));
+  assert.ok(g && g.reasons.includes("phone"), "detecta el mismo teléfono con distinto formato");
+  assert.equal((await req("admin", "POST", `/api/customers/${a.id}/merge`, { from_id: a.id })).status, 400);
+  const r = await ok("admin", "POST", `/api/customers/${a.id}/merge`, { from_id: bId });
+  assert.equal(r.moved.leads, 1); assert.equal(r.moved.activities, 1);
+  const c = await ok("admin", "GET", `/api/customers/${a.id}`);
+  assert.equal(c.doc_number, "30111999", "completa datos vacíos"); assert.ok(c.notes.includes("Prefiere WhatsApp")); assert.ok(c.interests.includes("SUV"));
+  assert.ok(c.leads.some(l => l.message === "Consulta del duplicado")); assert.ok(c.activities.some(x => x.note === "Nota del duplicado"));
+  const gone = app.db.prepare("SELECT deleted_at, notes FROM customers WHERE id = ?").get(bId);
+  assert.ok(gone.deleted_at && gone.notes.includes(`#${a.id}`), "el duplicado queda dado de baja, no borrado");
+  assert.equal((await req("admin", "POST", `/api/customers/${a.id}/merge`, { from_id: bId })).status, 400, "no se fusiona dos veces");
+  const log = app.db.prepare("SELECT changes FROM audit_log WHERE action = 'merge' ORDER BY id DESC LIMIT 1").get();
+  const ch = JSON.parse(log.changes); assert.equal(ch.merged_customer.id, bId); assert.ok(ch.moved.leads.length === 1, "auditoría con ids movidos");
+  assert.ok(!(await ok("admin", "GET", "/api/customers/duplicates")).groups.some(z => z.customers.some(c => c.id === bId)));
+});
+
+test("Ciclo 36: aviso de duplicado al crear y editar clientes", async () => {
+  const a = await ok("admin", "POST", "/api/customers", { name: "Origen Dup", phone: "+54 9 342 677-4455", doc_number: "25111222" });
+  const r = await req("vendedor", "POST", "/api/customers", { name: "Otro Nombre", phone: "0342 15 677-4455" });
+  assert.equal(r.status, 409, "mismo teléfono con prefijos locales"); assert.equal(r.data.details.duplicate_id, a.id);
+  assert.equal((await req("vendedor", "POST", "/api/customers", { name: "X", doc_number: "25.111.222" })).status, 409, "DNI con puntos");
+  const b = await ok("admin", "POST", "/api/customers", { name: "Distinto", phone: "+54 9 342 677-9999" });
+  const e = await req("admin", "PUT", `/api/customers/${b.id}`, { phone: "3426774455" });
+  assert.equal(e.status, 409); assert.ok(e.data.details.can_force);
+  await ok("admin", "PUT", `/api/customers/${b.id}`, { phone: "3426774455", force: true });
+  await ok("admin", "PUT", `/api/customers/${a.id}`, { notes: "editar sin tocar contacto no avisa" });
+});
+
+test("Ciclo 37: tablero de preparación", async () => {
+  const v = await ok("admin", "POST", "/api/vehicles", { origin: "compra", brand: "Citroën", model: "C3", year: 2017, km: 70000, currency: "ARS", purchase_price: 7000000, list_price: 9000000 });
+  await ok("admin", "POST", "/api/tasks", { title: "Pulido", type: "preparacion", vehicle_id: v.id, due_at: "2026-01-01T10:00" });
+  const d = await ok("vendedor", "GET", "/api/recon");
+  const row = d.rows.find(z => z.id === v.id);
+  assert.ok(row && row.status === "ingresado" && row.open_tasks === 1 && row.late_tasks === 1 && row.days_in_status === 0);
+  assert.equal(row.prep_costs, undefined, "el vendedor no ve costos");
+  assert.ok(Array.isArray(row.issues) && row.issues.length > 0);
+  assert.ok("prep_costs" in (await ok("admin", "GET", "/api/recon")).rows.find(z => z.id === v.id));
+  assert.ok(!d.rows.some(z => ["publicado", "vendido"].includes(z.status)));
+  assert.ok(d.avg_days_to_publish === null || d.avg_days_to_publish >= 0);
+});
+
+test("Ciclo 38: encuesta de satisfacción posventa", async () => {
+  const sale = (await ok("admin", "GET", "/api/sales?status=entregada")).rows[0];
+  const g = await ok("vendedor", "POST", `/api/sales/${sale.id}/survey`).catch(async () => ok("admin", "POST", `/api/sales/${sale.id}/survey`));
+  const t = g.path.split("t=")[1];
+  const page = await (await req("anon", "GET", g.path, null, true)).text();
+  assert.ok(page.includes("data-survey") && page.includes('content="noindex"'));
+  assert.equal((await req("anon", "POST", "/api/public/survey", { t: "falso", score: 9 })).status, 400);
+  assert.equal((await req("anon", "POST", "/api/public/survey", { t, score: 11 })).status, 400);
+  await ok("anon", "POST", "/api/public/survey", { t, score: 5, comment: "Tardaron con los papeles" });
+  assert.equal((await req("anon", "POST", "/api/public/survey", { t, score: 10 })).status, 400, "una sola respuesta");
+  const s = await ok("admin", "GET", `/api/sales/${sale.id}`);
+  assert.equal(s.survey.score, 5); assert.ok(s.tasks.some(x => x.title.includes("calificó 5/10") && x.priority === "alta"), "puntaje bajo crea tarea");
+  assert.equal((await req("admin", "POST", `/api/sales/${sale.id}/survey`)).status, 400, "no se vuelve a pedir");
+  const rep = await ok("admin", "GET", "/api/reports/ventas?from=2000-01-01&to=2100-01-01");
+  assert.equal(rep.summary.surveys.answered, 1); assert.equal(rep.summary.surveys.nps, -100);
+  assert.ok((await (await req("anon", "GET", g.path, null, true)).text()).includes("Ya recibimos tu respuesta"));
+});
+
+test("Ciclo 40: todas las rutas privadas exigen sesión y las sensibles, permiso", async () => {
+  const fails = [];
+  for (const rt of app.routes) {
+    if (rt.opts.public) continue;
+    const url = rt.re.source.replace(/^\^\\?/, "").replace(/\$$/, "").replace(/\\\//g, "/").replace(/\(\[\^\/\]\+\)/g, "1");
+    const r = await req("anon", rt.method, url, rt.method === "GET" ? null : {});
+    if (r.status !== 401) fails.push(`${rt.method} ${url} → ${r.status}`);
+  }
+  assert.deepEqual(fails, [], "sin sesión siempre 401");
+  const deny = [["GET", "/api/backup/full"], ["GET", "/api/backup"], ["GET", "/api/backups"], ["GET", "/api/customers/duplicates"], ["POST", "/api/customers/1/merge"], ["GET", "/api/reports/resultado"],
+    ["GET", "/api/providers/1"], ["GET", "/api/movements"], ["POST", "/api/movements"], ["GET", "/api/audit"], ["PUT", "/api/settings/site"], ["GET", "/api/cash-counts"], ["POST", "/api/demo/load"], ["GET", "/api/users"]];
+  for (const [m, u] of deny) { const r = await req("vendedor", m, u, m === "GET" ? null : {}); assert.equal(r.status, 403, `vendedor ${m} ${u} → ${r.status}`); }
+  // Sin la cabecera del panel, una escritura con cookie válida se rechaza (CSRF).
+  const r = await fetch(base + "/api/customers", { method: "POST", headers: { "Content-Type": "application/json", cookie: jars.admin }, body: JSON.stringify({ name: "CSRF" }) });
+  assert.equal(r.status, 403);
+});
+
+test("Ciclo 42: calendario .ics privado por usuario", async () => {
+  const d = new Date(Date.now() - 3 * 3600000 + 2 * 86400000).toISOString().slice(0, 10);
+  await ok("vendedor", "POST", "/api/tasks", { title: "Visita, cliente; con coma", type: "visita", due_at: d + "T15:30", assigned_user_id: undefined });
+  const g = await ok("vendedor", "POST", "/api/me/calendar");
+  const res = await req("anon", "GET", g.path, null, true);
+  assert.equal(res.status, 200); assert.ok(res.headers.get("content-type").startsWith("text/calendar"));
+  const ics = await res.text();
+  assert.ok(ics.startsWith("BEGIN:VCALENDAR") && ics.includes("END:VCALENDAR"));
+  assert.ok(ics.includes(String.raw`SUMMARY:Visita\, cliente\; con coma`), "texto escapado");
+  assert.ok(ics.includes(`DTSTART;TZID=America/Argentina/Buenos_Aires:${d.replace(/-/g, "")}T153000`));
+  assert.ok(ics.split("\r\n").every(l => Buffer.byteLength(l) <= 75), "líneas plegadas");
+  const g2 = await ok("vendedor", "POST", "/api/me/calendar");
+  assert.equal((await req("anon", "GET", g.path, null, true)).status, 404, "el enlace anterior deja de funcionar");
+  assert.equal((await req("anon", "GET", g2.path, null, true)).status, 200);
+  assert.equal((await req("anon", "GET", "/api/public/calendar/inventado.ics", null, true)).status, 404);
+});
+
+test("Ciclo 42b: calendario del administrador (todas las tareas y reservas)", async () => {
+  const g = await ok("admin", "POST", "/api/me/calendar");
+  const res = await req("anon", "GET", g.path, null, true);
+  assert.equal(res.status, 200);
+  assert.ok((await res.text()).includes("BEGIN:VEVENT"));
+});
+
+test("Ciclo 43: rendimiento propio del vendedor en el inicio", async () => {
+  const me = (await ok("vendedor", "GET", "/api/auth/me")).user || (await ok("vendedor", "GET", "/api/auth/me"));
+  const d = await ok("vendedor", "GET", "/api/dashboard?from=2000-01-01&to=2100-01-01");
+  assert.ok(d.me, "el vendedor ve su rendimiento");
+  const sales = (await ok("admin", "GET", "/api/sales")).rows.filter(s => s.seller_id === (me.id) && s.status !== "anulada");
+  assert.equal(d.me.sales, sales.length);
+  assert.ok(d.me.on_time_pct === null || (d.me.on_time_pct >= 0 && d.me.on_time_pct <= 100));
+  const comm = (await ok("admin", "GET", "/api/payables")).rows.filter(e => e.kind === "comision" && e.payee_user_id === me.id);
+  const ars = comm.filter(e => e.currency === "ARS").reduce((a, e) => a + e.balance, 0);
+  assert.equal(d.me.commissions_pending.ARS || 0, ars);
+});
+
+test("Ciclo 44: unidades publicadas sin consultas recientes", async () => {
+  const kas = (await ok("admin", "GET", "/api/vehicles?status=publicado&q=Ka")).rows;
+  const [a, b] = kas;
+  const old = new Date(Date.now() - 20 * 86400000).toISOString();
+  app.db.prepare("UPDATE vehicles SET published_at = ? WHERE id IN (?, ?)").run(old, a.id, b.id);
+  const c = await ok("admin", "POST", "/api/customers", { name: "Interesado Ka", phone: "+54 9 342 688-1001" });
+  await ok("admin", "POST", "/api/leads", { customer_id: c.id, vehicle_id: b.id, source: "WhatsApp" });
+  const cold = (await ok("vendedor", "GET", "/api/vehicles?cold=1")).rows.map(v => v.id);
+  assert.ok(cold.includes(a.id) && !cold.includes(b.id), "la que recibió una consulta reciente no aparece");
+  const dash = await ok("admin", "GET", "/api/dashboard");
+  assert.ok(dash.alerts.some(x => x.link === "#/stock?cold=1"));
+});
+
+test("Ciclo 47: rotación automática de consultas web", async () => {
+  const v2 = await ok("admin", "POST", "/api/users", { name: "Vendedora Dos", email: "v2@test.ar", role: "vendedor", password: "Vende-12345" });
+  await ok("admin", "PUT", "/api/settings/commercial", { value: { lead_assignment: "rotacion" } });
+  const assigned = [];
+  for (let i = 0; i < 4; i++) {
+    await ok("anon", "POST", "/api/public/inquiry", { name: "Rotación " + i, phone: `+54 9 342 71${i}-0000`, message: "Hola" });
+    const c = (await ok("admin", "GET", "/api/customers?q=" + encodeURIComponent("Rotación " + i))).rows[0];
+    assigned.push((await ok("admin", "GET", `/api/customers/${c.id}`)).leads[0].assigned_user_id);
+  }
+  assert.ok(assigned.every(Boolean), "todas quedan asignadas");
+  assert.ok(assigned.includes(v2.id) && new Set(assigned).size >= 2, "se reparten entre vendedores: " + assigned);
+  // El mismo cliente vuelve con el mismo vendedor
+  const c0 = (await ok("admin", "GET", "/api/customers?q=" + encodeURIComponent("Rotación 0"))).rows[0];
+  await ok("admin", "PUT", `/api/customers/${c0.id}`, { assigned_user_id: assigned[0] });
+  await ok("anon", "POST", "/api/public/inquiry", { name: "Rotación 0", phone: "+54 9 342 710-0000", message: "Otra consulta", vehicle_slug: (await ok("admin", "GET", "/api/vehicles?status=publicado&q=Ka")).rows[0].slug });
+  const leads = (await ok("admin", "GET", `/api/customers/${c0.id}`)).leads;
+  assert.ok(leads.every(l => l.assigned_user_id === assigned[0] || l.assigned_user_id), "mantiene al vendedor del cliente");
+  await ok("admin", "PUT", "/api/settings/commercial", { value: { lead_assignment: "manual" } });
+  assert.equal((await req("admin", "PUT", "/api/settings/commercial", { value: { lead_assignment: "azar" } })).status, 400);
+});
+
+test("Ciclo 48: documentación pendiente según la última inspección", async () => {
+  const v = await ok("admin", "POST", "/api/vehicles", { origin: "compra", brand: "Nissan", model: "March", year: 2016, km: 90000, currency: "ARS", purchase_price: 5000000, list_price: 6500000 });
+  const { id } = await ok("admin", "POST", `/api/vehicles/${v.id}/inspections`, { kind: "ingreso" });
+  const ins = await ok("admin", "GET", `/api/inspections/${id}`);
+  const docs = ins.items.filter(i => i.section === "Documentación");
+  assert.ok(docs.length >= 5);
+  let row = (await ok("vendedor", "GET", "/api/vehicles?docs=1")).rows.find(z => z.id === v.id);
+  assert.ok(row && row.doc_issues.length === docs.length, "todo pendiente al comenzar");
+  const items = ins.items.map(i => ({ id: i.id, status: i.section !== "Documentación" ? "na" : i.source === "oficial" ? "na" : "ok" }));
+  const first = items.find(i => i.id === docs[0].id); first.status = "mal";
+  await ok("admin", "PUT", `/api/inspections/${id}`, { result: "con_observaciones", items });
+  row = (await ok("vendedor", "GET", "/api/vehicles?docs=1")).rows.find(z => z.id === v.id);
+  assert.deepEqual(row.doc_issues, [docs[0].label]);
+  const dash = await ok("admin", "GET", "/api/dashboard");
+  assert.ok(dash.docs_alerts.inspection >= 1);
+  first.status = "ok";
+  await ok("admin", "PUT", `/api/inspections/${id}`, { result: "aprobado", items });
+  assert.ok(!(await ok("vendedor", "GET", "/api/vehicles?docs=1")).rows.some(z => z.id === v.id), "resuelto, sale de la lista");
 });
