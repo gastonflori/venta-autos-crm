@@ -236,7 +236,8 @@ window.L = (function () {
     ["tasaciones", "Tasaciones", "M4 19h16M6 16l4-8 4 5 4-9", "appraisals.write"],
     ["reportes", "Reportes", "M5 20V10M12 20V4M19 20v-7", "reports.read"],
     ["actividad", "Actividad", "M12 8v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "audit.read"],
-    ["config", "Configuración", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12l2-1-1-3-2 .3-1.5-1.5.3-2-3-1-1 2h-2l-1-2-3 1 .3 2L6.6 8.3 4.6 8l-1 3 2 1v2l-2 1 1 3 2-.3 1.4 1.4-.3 2 3 1 1-2h2l1 2 3-1-.3-2 1.5-1.4 2 .3 1-3-2-1z", "settings"]
+    ["config", "Configuración", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12l2-1-1-3-2 .3-1.5-1.5.3-2-3-1-1 2h-2l-1-2-3 1 .3 2L6.6 8.3 4.6 8l-1 3 2 1v2l-2 1 1 3 2-.3 1.4 1.4-.3 2 3 1 1-2h2l1 2 3-1-.3-2 1.5-1.4 2 .3 1-3-2-1z", "settings"],
+    ["ayuda", "Ayuda", "M4 5h7a4 4 0 0 1 4 4v11H8a4 4 0 0 0-4 1zM20 5h-3a4 4 0 0 0-4 4v11h3a4 4 0 0 1 4 1z"]
   ];
   function renderShell(r) {
     if (!$("#shell")) {
@@ -246,7 +247,7 @@ window.L = (function () {
   <aside id="side" aria-label="Menú">
     <div class="side-brand"><img src="${x(b.logo_url || "/assets/logo-web.png")}" alt=""><div><strong>${x(b.name)}</strong><small>Panel interno</small></div></div>
     <nav id="nav"></nav>
-    <div class="side-foot"><a href="#/ayuda">Ayuda</a> · <a href="/" target="_blank" rel="noopener">Ver sitio público ↗</a></div>
+    <div class="side-foot"><a href="/" target="_blank" rel="noopener">Ver sitio público ↗</a></div>
   </aside>
   <div id="side-bg"></div>
   <div id="content">

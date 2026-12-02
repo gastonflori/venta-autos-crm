@@ -42,7 +42,6 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - Tarjetas, ficha, filtros, encabezado y navegación móvil con presentación más clara. Los filtros activos se pueden retirar uno por uno conservando los otros, y el orden responde al cambio del selector.
 - Prueba E2E de portada, enlace a ficha, filtros conservados y nuevo CSS; benchmark de catálogo sintético. Revisar visualmente en navegador real antes del cierre del despliegue.
 
-
 ### Ciclo 54 (02/12/2026): revisión de contenido en producción
 - La portada real tenía una unidad publicada sin foto pública ni precio, pero el texto predeterminado afirmaba que había fotos, precios y documentación en regla. Se cambiaron los textos predeterminados por afirmaciones verificables; las instalaciones anteriores con esos textos exactos reciben una versión neutral sin sobrescribir personalizaciones del administrador.
 - Los chips de filtro ya no arrastran parámetros vacíos al quitar un filtro. Pruebas E2E y revisión de sitio en navegador.
@@ -355,6 +354,11 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - **Probado:** 56 pruebas E2E, incluida navegación por 105 unidades sin omisiones, filtros, permisos y compatibilidad con los selectores anteriores. Benchmark sintético con 2.000 autos: Stock sin paginar 252 ms, primera página 15 ms en la misma ejecución (medición local, no producción).
 
 ## Tareas priorizadas
+
+### Ciclos 56–57 (02/12/2026): integraciones explicadas y ayuda operativa
+- Configuración → Integraciones: cada servicio abre una ventana con estado real, funciones actuales, posibilidades, requisitos, guía de puesta en marcha y enlace oficial cuando corresponde. El número público de WhatsApp se puede editar y guardar desde su ventana; las API externas pendientes no muestran falsos formularios de credenciales ni simulan una conexión.
+- Ayuda aparece debajo de Configuración en el menú. Incluye búsqueda local de respuestas, 17 guías paso a paso y 20 preguntas frecuentes sobre el recorrido de stock, inspección, fotos, consultas, operaciones, cuotas, caja, integraciones y respaldo. Los enlaces abren el módulo correspondiente y la guía distingue lo manual de lo automático.
+- Verificación: sintaxis de ambos módulos, revisión de rutas/controles contra el código y 56 pruebas E2E satisfactorias. Recorrido local en Chrome de escritorio y móvil: menú, 17 guías, búsqueda y navegación, siete ventanas de Integraciones y persistencia del WhatsApp en una base de prueba aislada; sin errores de JavaScript. Pendiente comprobar la publicación.
 
 1. Medir y optimizar las listas de clientes y consultas si el volumen real crece, sin romper los selectores de operaciones.
 2. Integraciones que requieren credenciales: WhatsApp Business API, SMTP, Mercado Libre y ARCA.

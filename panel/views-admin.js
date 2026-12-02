@@ -143,6 +143,55 @@
 
   // ---------- Configuración ----------
   const CTABS = [["agencia", "Agencia"], ["sitio", "Sitio público"], ["comercial", "Parámetros"], ["listas", "Listas"], ["mensajes", "Mensajes"], ["checklist", "Checklist de ingreso"], ["usuarios", "Usuarios"], ["respaldo", "Respaldo"], ["demo", "Datos de demostración"], ["integraciones", "Integraciones"]];
+  // Guías operativas: separar lo que ya funciona de las API que todavía no están implementadas.
+  const INTEGRATIONS = [
+    { id: "whatsapp", name: "WhatsApp: botones y recordatorios", status: "Manual, disponible", color: "green", detail: "Abre WhatsApp con un mensaje preparado; una persona confirma el envío.",
+      current: "Consultas, avisos y recordatorios abren wa.me. El botón público necesita el número de la agencia; las plantillas se editan en Mensajes.",
+      options: ["Número de WhatsApp visible en el sitio", "Textos de los botones y plantillas de recordatorios", "Atención y envío manual desde el teléfono o WhatsApp Web"],
+      steps: ["Cargá el número de la agencia en formato internacional (por ejemplo +54 9...).", "Guardá y abrí la web para probar el botón con tu propio teléfono.", "Editá las plantillas en Configuración → Mensajes; probá una consulta y confirmá el texto antes de enviarlo."],
+      needs: "Un número activo de WhatsApp. Los mensajes no se envían solos.", link: "#/config?tab=mensajes", linkLabel: "Editar plantillas" },
+    { id: "whatsapp_api", name: "WhatsApp Business Platform: envío automático", status: "Pendiente de desarrollo", color: "gray", detail: "No envía mensajes automáticos ni recibe respuestas por API.",
+      current: "La aplicación no está conectada a la API de Meta. Los botones manuales siguen funcionando.",
+      options: ["Recordatorios automáticos con plantillas aprobadas", "Registro de entregas y respuestas mediante webhooks", "Reglas de horario, consentimiento y frecuencia antes de cada envío"],
+      steps: ["Definí qué mensajes querés automatizar y cuándo se enviarían.", "Prepará una cuenta de Meta Business y un número apto para la plataforma.", "Creá y aprobá las plantillas necesarias en Meta.", "Después hay que desarrollar, probar y activar el envío y los webhooks en Lake Motors. No pegues tokens en esta pantalla."],
+      needs: "Cuenta de Meta Business, identificador del número, token protegido en Railway y plantillas aprobadas. Meta puede cobrar por mensajes.", docs: "https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/" },
+    { id: "email", name: "Correo: avisos y recuperación de contraseña", status: "Pendiente de desarrollo", color: "gray", detail: "Todavía no se envían correos desde el sistema.",
+      current: "La recuperación de acceso la realiza el administrador desde Usuarios; no hay envío de email.",
+      options: ["Invitaciones y avisos por correo", "Recuperación de contraseña con enlaces de un solo uso", "Registro de entregas y errores"],
+      steps: ["Elegí un proveedor de correo transaccional y verificá el dominio remitente.", "Definí qué avisos se enviarán y a quién.", "La conexión SMTP/API y la recuperación segura deben implementarse y probarse antes de cargar las credenciales en Railway."],
+      needs: "Dominio de envío, proveedor, credenciales y dirección remitente. No guardes contraseñas de correo en una nota del CRM.", link: "#/config?tab=usuarios", linkLabel: "Gestionar usuarios" },
+    { id: "marketplace", name: "Mercado Libre y portales de avisos", status: "Publicación manual", color: "amber", detail: "El catálogo se exporta; no hay sincronización ni importación automática de consultas.",
+      current: "Podés preparar texto y fotos desde la ficha y exportar el stock en CSV. La publicación en portales se hace manualmente.",
+      options: ["Publicar y actualizar anuncios por unidad", "Relacionar cada anuncio con el auto del stock", "Importar consultas con fuente y evitar duplicados", "Pausar anuncios al reservar o vender, tras comprobar el estado"],
+      steps: ["Completá fotos, precio y ficha de cada unidad; revisá la publicación antes de enviarla.", "Para Mercado Libre, registrá una aplicación y autorizá la cuenta de la agencia mediante OAuth.", "La sincronización de anuncios y consultas requiere desarrollo, pruebas con la cuenta y gestión segura de tokens. Mientras tanto, publicá manualmente."],
+      needs: "Cuenta de concesionaria, aplicación autorizada, permisos OAuth y condiciones del portal. Nunca ingreses la contraseña de Mercado Libre en Lake Motors.", link: "#/stock?status=publicado", linkLabel: "Ver unidades publicadas", docs: "https://developers.mercadolibre.com.ar/vehiculos-gestiona-preguntas-y-contactos" },
+    { id: "dnrpa", name: "DNRPA: dominio y verificación", status: "Registro manual", color: "amber", detail: "La inspección guarda número, fecha y comprobantes; no consulta registros oficiales.",
+      current: "La ficha permite registrar controles internos y adjuntar documentos privados. Un ítem oficial exige número de comprobante para marcarlo verificado.",
+      options: ["Informe de dominio", "Verificación física/policial", "Constancias y pendientes de documentación"],
+      steps: ["Pedí el trámite correspondiente en el canal oficial; verificá su resultado.", "Abrí Stock → ficha de la unidad → Inspección o Documentos.", "Registrá fecha, número y resultado; adjuntá el comprobante. Una carga manual no equivale a una validación online."],
+      needs: "Dominio de la unidad y comprobantes oficiales. Las tasas y requisitos dependen del trámite.", link: "#/stock?docs=1", linkLabel: "Ver documentación pendiente", docs: "https://www.dnrpa.gov.ar/portal_dnrpa/guia_tramites/informe_dominio.htm" },
+    { id: "arca", name: "ARCA: facturación electrónica", status: "Pendiente de desarrollo", color: "gray", detail: "Los recibos de Lake Motors son internos; no son facturas electrónicas.",
+      current: "Ventas y recibos quedan registrados en el CRM. La emisión fiscal debe hacerse por el sistema que use la agencia hasta implementar y validar ARCA.",
+      options: ["Emitir comprobantes autorizados", "Guardar CAE, número y PDF asociados a la venta", "Conciliar anulaciones y notas de crédito"],
+      steps: ["Definí con tu contador qué comprobantes corresponde emitir y para qué CUIT.", "Habilitá punto de venta y certificados para homologación/producción según ARCA.", "Implementá WSFEv1, probá en homologación y conciliá numeración y errores antes de emitir en producción."],
+      needs: "CUIT, punto de venta, certificado y clave privada protegidos. No ingreses clave fiscal en esta pantalla.", docs: "https://www.arca.gob.ar/ws/documentacion/ws-factura-electronica.asp" },
+    { id: "payments", name: "Pagos online", status: "Registro manual", color: "amber", detail: "La caja registra cobros; todavía no se generan enlaces de pago ni se concilian webhooks.",
+      current: "Registrá cobros y cuotas en Caja. El pago en una plataforma externa no se acredita solo en el CRM.",
+      options: ["Enlace de pago para señas o cuotas", "Confirmación por notificación del proveedor", "Conciliación e idempotencia para evitar cobros duplicados"],
+      steps: ["Elegí el proveedor y definí qué conceptos se cobrarán online.", "Creá la integración y obtené credenciales de prueba y producción.", "Desarrollá el cobro y verificá webhooks firmados en pruebas antes de habilitarlo. Hasta entonces, registrá cada pago confirmado manualmente."],
+      needs: "Cuenta del proveedor, comisiones y credenciales guardadas en Railway. Nunca marques una cuota pagada por el solo regreso del navegador.", link: "#/caja", linkLabel: "Ir a Caja", docs: "https://www.mercadopago.com.ar/developers/es/docs/checkout-pro-preferences/overview" }
+  ];
+  const integrationRows = s => INTEGRATIONS.map(i => `<tr><td><button type="button" class="int-open" data-int="${i.id}" aria-label="Abrir guía de ${x(i.name)}">${x(i.name)} <span aria-hidden="true">→</span></button></td><td>${L.badge(i.id === "whatsapp" && !s.business.whatsapp ? "Falta número público" : i.status, i.id === "whatsapp" && !s.business.whatsapp ? "amber" : i.color)}</td><td>${x(i.detail)}</td></tr>`).join("");
+  const integrationGuide = (i, s) => {
+    const list = (arr, tag) => `<${tag}>${arr.map(t => `<li>${x(t)}</li>`).join("")}</${tag}>`;
+    const phone = i.id === "whatsapp" ? `<form class="int-phone form"><label class="fld full">Número de la agencia (formato internacional)<input name="whatsapp" type="tel" value="${x(s.business.whatsapp || "")}" placeholder="+54 9 342 555 1234" autocomplete="tel"></label><p class="form-err" role="alert"></p><button class="btn" type="submit">Guardar número</button></form>` : "";
+    L.modal({ title: i.name, wide: true, body: `<div class="int-guide"><p>${L.badge(i.status, i.color)} <span class="muted">${x(i.detail)}</span></p><h3>Qué hace hoy</h3><p>${x(i.current)}</p><h3>Qué podrías configurar</h3>${list(i.options, "ul")}<h3>Pasos para ponerlo en marcha</h3>${list(i.steps, "ol")}<p class="alert warn"><b>Necesitás:</b> ${x(i.needs)}</p>${phone}<div class="actions">${i.link ? `<a class="btn ghost" data-close href="${i.link}">${x(i.linkLabel)}</a>` : ""}${i.docs ? `<a class="btn ghost" href="${x(i.docs)}" target="_blank" rel="noopener noreferrer">Documentación oficial ↗</a>` : ""}</div></div>`, actions: '<button class="btn ghost" data-close>Volver a integraciones</button>',
+      onOpen: (m, close) => m.querySelector(".int-phone")?.addEventListener("submit", async ev => {
+        ev.preventDefault(); const f = ev.currentTarget, btn = f.querySelector("button"), err = f.querySelector(".form-err"); err.textContent = ""; btn.disabled = true;
+        try { await L.put("/api/settings/business", { value: { whatsapp: f.elements.whatsapp.value.trim() } }); await L.reloadMeta(); close(); L.toast("Número guardado. Probá el botón en el sitio público."); L.render(); }
+        catch (e) { err.textContent = e.message; } finally { btn.disabled = false; }
+      }) });
+  };
   L.views.config = async r => {
     if (!L.can("settings")) return `<div class="empty">Solo el administrador puede modificar la configuración.</div>`;
     const tab = r.q.tab || "agencia";
@@ -216,14 +265,7 @@
       <p>Estado: ${s.demo.loaded ? L.badge("Cargados", "amber") : L.badge("No cargados", "gray")}</p>
       <div class="actions">${s.demo.loaded ? `<button class="btn danger" data-demo-clear>Eliminar datos de demostración</button>` : `<button class="btn" data-demo-load>Cargar datos de demostración</button>`}</div>
       <p class="muted small">Eliminar la demo borra solo los registros DEMO y desactiva los usuarios de prueba. Si alguna operación real usa un dato demo, no se borra nada y se avisa.</p></div>`;
-    if (tab === "integraciones") body = `<div class="card"><h3>Estado de integraciones</h3><table class="tbl"><thead><tr><th>Servicio</th><th>Estado</th><th>Detalle</th></tr></thead><tbody>
-      <tr><td>WhatsApp (botones y recordatorios)</td><td>${L.badge("Operativa", "green")}</td><td>Enlaces wa.me con el número configurado. No envía mensajes automáticos.</td></tr>
-      <tr><td>WhatsApp Business API (envío automático)</td><td>${L.badge("No configurada", "gray")}</td><td>Requiere cuenta de Meta Business y token. Idea investigada, no implementada.</td></tr>
-      <tr><td>Correo (avisos y recuperación de contraseña)</td><td>${L.badge("No configurada", "gray")}</td><td>Requiere un proveedor SMTP / API de email y sus credenciales.</td></tr>
-      <tr><td>Mercado Libre / portales de avisos</td><td>${L.badge("No configurada", "gray")}</td><td>Requiere aplicación registrada y autorización OAuth de la cuenta de la agencia. La publicación se gestiona manualmente; el catálogo se puede exportar en CSV.</td></tr>
-      <tr><td>DNRPA / informes de dominio, verificación policial, multas</td><td>${L.badge("Manual", "amber")}</td><td>No existe una integración automática: se registra el N° de informe y se adjunta el comprobante en la inspección.</td></tr>
-      <tr><td>Facturación electrónica (ARCA/AFIP)</td><td>${L.badge("No configurada", "gray")}</td><td>Los recibos del sistema son internos, no válidos como factura.</td></tr>
-      <tr><td>Medios de pago online</td><td>${L.badge("No configurada", "gray")}</td><td>Los cobros se registran manualmente en caja.</td></tr></tbody></table></div>`;
+    if (tab === "integraciones") body = `<div class="card"><h3>Estado de integraciones</h3><p class="muted">Tocá cada servicio para ver qué funciona, qué se puede configurar y los pasos. Las conexiones pendientes no se activan hasta implementar y probar su API.</p><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Servicio</th><th>Estado</th><th>Detalle</th></tr></thead><tbody>${integrationRows(s)}</tbody></table></div></div>`;
     return `<div class="page"><div class="page-head"><h1>Configuración</h1></div><nav class="tabs">${CTABS.map(([k, l]) => `<a href="#/config?tab=${k}" class="${tab === k ? "on" : ""}">${l}</a>`).join("")}</nav>${body}</div>`;
   };
   const ckRow = (it = ["Otros", "", "interna"]) => `<div class="grid3 ck-row"><input value="${x(it[0])}" data-c="0" aria-label="Sección"><input value="${x(it[1])}" data-c="1" aria-label="Ítem"><div class="row"><select data-c="2" aria-label="Tipo">${["manual", "interna", "oficial"].map(z => `<option ${it[2] === z ? "selected" : ""}>${z}</option>`).join("")}</select><button class="icon-btn sm" data-rm aria-label="Quitar">✕</button></div></div>`;
@@ -249,6 +291,7 @@
       submit: async d => { if (!d.password) delete d.password; if (u.id) await L.put("/api/users/" + u.id, d); else await L.post("/api/users", d); await L.reloadMeta(); L.toast("Usuario guardado"); L.render(); } });
     $("[data-new-user]", m)?.addEventListener("click", () => userForm());
     $$("[data-edit-user]", m).forEach(b => b.addEventListener("click", () => userForm(L._users.find(u => u.id === Number(b.dataset.editUser)))));
+    $$("[data-int]", m).forEach(b => b.addEventListener("click", () => integrationGuide(INTEGRATIONS.find(i => i.id === b.dataset.int), s)));
     $("[data-mkbk]", m)?.addEventListener("click", () => L.post("/api/backups").then(r => { L.toast("Respaldo creado: " + r.name); L.render(); }, L.fail));
     $("[data-demo-load]", m)?.addEventListener("click", async () => {
       if (!await L.confirm("Se cargarán datos ficticios marcados como DEMO, visibles también en el sitio público hasta que los elimines.", { ok: "Cargar demo" })) return;
