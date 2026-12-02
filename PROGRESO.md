@@ -2,7 +2,7 @@
 
 Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar desde la "Próxima tarea".
 
-## Estado actual (último deploy: ciclo 51, commit 074a8ef, verificado el 02/12/2026)
+## Estado actual (código hasta ciclo 52; verificar último deploy con Railway)
 
 - **Producción:** https://venta-autos-crm-production.up.railway.app (sitio), `/panel` (panel interno) y `/mi-cuenta` (portal de clientes).
 - **Railway:** proyecto `ef1e4472-…`, servicio `venta-autos-crm` (`d919265e-…`), entorno production (`1c7a8a3e-…`) y volumen `/data` de 500 MB.
@@ -330,12 +330,19 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 ### Ciclo 51: tercera regresión y documentación
 - Regresión completa (62 pantallas del panel en escritorio y celular, acciones rápidas y sitio): sin errores de JavaScript ni respuestas de error. README actualizado con las funciones nuevas. 55 pruebas E2E.
 
+### Ciclo 52 (02/12/2026): stock rápido y recorrido unidad → consultas
+- **Investigación:** DealerCenter y AutoManager destacan que el inventario, las consultas web y la ficha del cliente deben mantener el contexto entre áreas. Referencias: https://get.dealercenter.com/crm2024/ y https://www.automanager.com/automotive-crm/ .
+- El panel de Stock pide 50 unidades por página, con total y navegación. Búsquedas y filtros vuelven a la primera página; si una página deja de existir se ajusta a la última. Los selectores existentes de otras secciones conservan la respuesta completa de la API.
+- Para los filtros habituales, la API cuenta y pagina en SQL antes de calcular costos, fotos e inspecciones por unidad. Los filtros calculados (documentación, baja rotación, incompletas y sin consultas) mantienen su semántica y se paginan después de filtrar.
+- Desde las acciones rápidas de una unidad se abre Consultas filtrada por ese vehículo, con enlace de vuelta a su ficha y opción de ver todas. El acceso respeta el permiso de lectura de consultas y las reglas de visibilidad del vendedor.
+- **Probado:** 56 pruebas E2E, incluida navegación por 105 unidades sin omisiones, filtros, permisos y compatibilidad con los selectores anteriores. Benchmark sintético con 2.000 autos: Stock sin paginar 252 ms, primera página 15 ms en la misma ejecución (medición local, no producción).
+
 ## Tareas priorizadas
 
-2. Paginar `/api/vehicles` en el panel si el stock supera las 2.000 unidades (hoy 0,45 s con 2.000).
-3. Integraciones que requieren credenciales (bloqueadas): WhatsApp Business API, SMTP, Mercado Libre, ARCA y respaldo del volumen de Railway (plan Pro; mitigado con el respaldo completo descargable).
+1. Medir y optimizar las listas de clientes y consultas si el volumen real crece, sin romper los selectores de operaciones.
+2. Integraciones que requieren credenciales: WhatsApp Business API, SMTP, Mercado Libre y ARCA.
 
 ## Próxima tarea exacta
 
-1. **Ciclo 52:** recorrer producción con un usuario real (sin cargar demo) y revisar que la configuración inicial (datos de la agencia, WhatsApp, ciudad) esté completa; avisar qué falta cargar. El código de los ciclos 15 a 51 fue publicado como `074a8ef` y Railway marcó SUCCESS; `/api/health`, `/autos`, `/vende-tu-auto` y `/panel` respondieron 200. La migración 7 a 12 y el respaldo previo se probaron sobre una copia de la versión 6; no se inspeccionó el registro de migraciones de la base de producción.
-2. Paginar `/api/vehicles` en el panel si el stock supera las 2.000 unidades.
+1. **Ciclo 53:** recorrer producción con un usuario real (sin cargar demo) y revisar que la configuración inicial (datos de la agencia, WhatsApp, ciudad) esté completa; avisar qué falta cargar. No registrar contraseñas ni claves en PROGRESO.md.
+2. Medir las listas de clientes y consultas con datos sintéticos y optimizar las que lo necesiten.

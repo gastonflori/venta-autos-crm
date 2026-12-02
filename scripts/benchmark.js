@@ -47,7 +47,7 @@ const srv = http.createServer(app.handler).listen(0, async () => {
   const r = await fetch(base + "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "lake-panel" }, body: JSON.stringify({ email: "admin@autos.app", password: "Admin12345!" }) });
   const cookie = r.headers.get("set-cookie").split(";")[0];
   const y = U.todayAR().slice(0, 4);
-  for (const p of ["/api/dashboard", "/api/vehicles", "/api/vehicles?status=stock", "/api/customers", "/api/customers/8", "/api/leads", "/api/sales", "/api/sales/1", "/api/receivables", "/api/installments",
+  for (const p of ["/api/dashboard", "/api/vehicles", "/api/vehicles?status=stock", "/api/vehicles?status=stock&paginate=1&page=1", "/api/customers", "/api/customers/8", "/api/leads", "/api/sales", "/api/sales/1", "/api/receivables", "/api/installments",
     `/api/movements?from=${y}-01-01&to=${y}-12-31`, "/api/accounts", `/api/reports/ventas?from=${y}-01-01&to=${y}-12-31`, `/api/reports/resultado?from=${y}-01-01&to=${y}-12-31`, "/api/reports/stock",
     "/autos", "/autos?marca=Toyota", "/api/vehicles/1/matches", "/sitemap.xml"]) {
     const t = Date.now(); const res = await fetch(base + p, { headers: { cookie } }); await res.text();

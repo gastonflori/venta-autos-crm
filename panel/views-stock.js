@@ -134,7 +134,7 @@
   // ---------- Stock ----------
   L.views.stock = async r => {
     const q = r.q;
-    const d = await L.get("/api/vehicles" + L.qs({ status: q.status || (q.incomplete || q.stale || q.deleted || q.docs || q.cold ? "" : "stock"), q: q.q, origin: q.origin, incomplete: q.incomplete, stale: q.stale, deleted: q.deleted, docs: q.docs, cold: q.cold }));
+    const d = await L.get("/api/vehicles" + L.qs({ status: q.status || (q.incomplete || q.stale || q.deleted || q.docs || q.cold ? "" : "stock"), q: q.q, origin: q.origin, incomplete: q.incomplete, stale: q.stale, deleted: q.deleted, docs: q.docs, cold: q.cold, paginate: 1, page: q.page || 1 }));
     const st = L.meta.enums.vehicle_statuses;
     const chips = [["stock", "En stock"], ["ingresado,revision,preparacion", "En preparación"], ["listo", "Listos"], ["publicado", "Publicados"], ["reservado", "Reservados"], ["vendido", "Vendidos"], ["entregado", "Entregados"], ["retirado", "Retirados"]];
     const cur = q.status || (q.incomplete || q.stale || q.deleted || q.docs || q.cold ? "" : "stock");
@@ -151,7 +151,7 @@
       <div class="chips">${chips.map(([k, l]) => `<button class="chip ${cur === k || (k.includes(",") && k.split(",").includes(cur)) ? "on" : ""}" data-st="${k}">${l}</button>`).join("")}
         <button class="chip ${q.incomplete ? "on" : ""}" data-flag="incomplete">Publicación incompleta</button><button class="chip ${q.stale ? "on" : ""}" data-flag="stale">Baja rotación</button><button class="chip ${q.cold ? "on" : ""}" data-flag="cold" title="Publicadas hace 15 días o más sin consultas recientes">Sin consultas (15 d)</button><button class="chip ${q.docs ? "on" : ""}" data-flag="docs">Documentación / VTV</button>
         ${L.can("vehicles.status") ? `<button class="chip ${q.deleted ? "on" : ""}" data-flag="deleted">Dados de baja</button>` : ""}</div>
-      <p class="muted small">${d.rows.length} unidad(es)</p>
+      <p class="muted small">${d.total} unidad(es) · página ${d.page} de ${d.pages}</p>
       ${L.table(d.rows, [
         { l: "", cls: "thumb-col", f: v => v.main_photo ? `<img class="thumb" src="${x(v.main_photo)}" alt="" loading="lazy">` : `<div class="thumb ph">Sin foto</div>` },
         { l: "Unidad", f: v => `<strong>${x(v.brand)} ${x(v.model)}</strong> ${x(v.version || "")}${L.demo(v)}<br><small class="muted">${x(v.code)} · ${v.year || "s/año"} · ${v.km !== null ? L.num(v.km) + " km" : "s/km"} · ${x(v.plate || "s/dominio")}</small>${(v.doc_issues || []).length || v.docs_pending ? `<br><small class="warn-t" title="${x([...(v.doc_issues || []), v.docs_pending].filter(Boolean).join(" · "))}">📄 Documentación pendiente${(v.doc_issues || []).length ? ` (${v.doc_issues.length})` : ""}</small>` : ""}` },
@@ -163,6 +163,7 @@
         { l: "Ubicación", f: v => x(v.location || "—") },
         { l: "", cls: "act-col", f: v => `<button class="icon-btn" data-qa="${v.id}" aria-label="Acciones rápidas para ${x(v.code)}">⋯</button>` }
       ], { onRow: v => "#/vehiculo/" + v.id, empty: q.q ? "No hay unidades que coincidan con la búsqueda." : "Todavía no hay unidades en esta vista. <a href='#/ingreso'>Ingresá la primera</a>." })}
+      ${d.pages > 1 ? `<nav class="stock-pages" aria-label="Páginas de stock"><button class="btn ghost small" data-page="${d.page - 1}" ${d.page === 1 ? "disabled" : ""}>Anterior</button><span>Página ${d.page} de ${d.pages}</span><button class="btn ghost small" data-page="${d.page + 1}" ${d.page === d.pages ? "disabled" : ""}>Siguiente</button></nav>` : ""}
     </div>`;
   };
   function quickActions(v) {
@@ -174,6 +175,7 @@
     L.modal({ title: `${v.code} · ${v.brand} ${v.model}`, body: `<p>${L.vstatus(v.status)} ${money(v.list_price, v.currency)}</p>
       <div class="quick">
         <a class="qbtn" href="#/vehiculo/${v.id}" data-close>📄<span>Abrir ficha</span></a>
+        ${L.can("leads.read") ? `<a class="qbtn" href="#/consultas?view=lista&vehicle_id=${v.id}" data-close>👥<span>Ver consultas</span></a>` : ""}
         ${pub ? `<button class="qbtn" data-copy>🔗<span>Copiar enlace público</span></button>` : ""}
         <a class="qbtn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(text)}">💬<span>Compartir por WhatsApp</span></a>
         ${L.can("vehicles.write") ? `<a class="qbtn" href="#/vehiculo/${v.id}/fotos" data-close>📷<span>Fotos</span></a>` : ""}
@@ -193,10 +195,11 @@
   }
   L.views.stock.after = (m, r) => {
     $$("[data-qa]", m).forEach(b => b.addEventListener("click", ev => { ev.stopPropagation(); quickActions(L._stock.find(v => v.id === Number(b.dataset.qa))); }));
-    let t; $("#sq", m).addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => L.setQuery({ q: e.target.value }), 350); });
-    $("#so", m).addEventListener("change", e => L.setQuery({ origin: e.target.value }));
-    $$("[data-st]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: b.dataset.st, incomplete: "", stale: "", deleted: "", docs: "" })));
-    $$("[data-flag]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: "", incomplete: "", stale: "", deleted: "", docs: "", cold: "", [b.dataset.flag]: r.q[b.dataset.flag] ? "" : "1" })));
+    $$("[data-page]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ page: b.dataset.page })));
+    let t; $("#sq", m).addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => L.setQuery({ q: e.target.value, page: "" }), 350); });
+    $("#so", m).addEventListener("change", e => L.setQuery({ origin: e.target.value, page: "" }));
+    $$("[data-st]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: b.dataset.st, incomplete: "", stale: "", deleted: "", docs: "", cold: "", page: "" })));
+    $$("[data-flag]", m).forEach(b => b.addEventListener("click", () => L.setQuery({ status: "", incomplete: "", stale: "", deleted: "", docs: "", cold: "", page: "", [b.dataset.flag]: r.q[b.dataset.flag] ? "" : "1" })));
     $("[data-import]", m)?.addEventListener("click", () => L.formModal({ title: "Importar unidades desde CSV", ok: "Importar",
       fields: `<p class="muted">Columnas reconocidas: Marca, Modelo, Versión, Año, Km, Combustible, Transmisión, Color, Dominio, VIN, Ubicación, Moneda, Precio publicación, Costo adquisición, Descripción. Separador ; o ,. Las unidades entran como "Ingresado".</p>
         <label class="fld full">Archivo CSV<input type="file" name="file" accept=".csv,text/csv" required></label>`,

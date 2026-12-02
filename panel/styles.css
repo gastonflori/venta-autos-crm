@@ -137,6 +137,8 @@ blockquote{margin:8px 0;padding:8px 12px;background:var(--bg);border-left:3px so
 .modal-head{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff;border-radius:14px 14px 0 0;z-index:2}.modal-head h2{margin:0;font-size:1.15rem}
 .modal-body{padding:16px 18px}.modal-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line)}.modal-foot.inline{padding:12px 0 0;border-top:1px solid var(--line);margin-top:8px}
 .quick{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.stock-pages{display:flex;align-items:center;justify-content:center;gap:16px;margin:18px 0;flex-wrap:wrap;color:var(--mut);font-size:.88rem}
+.stock-pages button:disabled{opacity:.45;cursor:default}
 .qbtn{display:flex;flex-direction:column;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:12px;padding:16px 10px;cursor:pointer;font:inherit;font-size:1.5rem;color:var(--ink);text-decoration:none!important}.qbtn span{font-size:.85rem;font-weight:600;text-align:center}.qbtn:hover{border-color:var(--red)}
 .copy{margin:8px 0}
 /* Toasts */

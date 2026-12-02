@@ -214,7 +214,8 @@
   // ---------- Consultas / oportunidades ----------
   L.views.consultas = async r => {
     const q = r.q; const view = q.view || "tablero";
-    const d = await L.get("/api/leads" + L.qs({ status: q.status || (view === "tablero" ? "" : "abiertas"), q: q.q, assigned: q.assigned, unanswered: q.unanswered, followup: q.followup, source: q.source }));
+    const d = await L.get("/api/leads" + L.qs({ status: q.status || (view === "tablero" || q.vehicle_id ? "" : "abiertas"), q: q.q, assigned: q.assigned, unanswered: q.unanswered, followup: q.followup, source: q.source, vehicle_id: q.vehicle_id }));
+    const selectedVehicle = q.vehicle_id ? await L.get("/api/vehicles/" + encodeURIComponent(q.vehicle_id)).catch(() => null) : null;
     const S = L.meta.enums.lead_statuses;
     let content;
     if (view === "tablero") {
@@ -227,6 +228,7 @@
         { rowCls: () => "clickable", empty: "No hay consultas con estos filtros." });
     }
     return `<div class="page wide"><div class="page-head"><h1>Consultas y oportunidades</h1><div class="actions">${L.can("leads.write") ? `<button class="btn" data-new>+ Nueva consulta</button>` : ""}</div></div>
+      ${q.vehicle_id ? `<p class="muted">Unidad: ${selectedVehicle ? `<a href="#/vehiculo/${selectedVehicle.id}">${x(selectedVehicle.code)} · ${x(selectedVehicle.brand)} ${x(selectedVehicle.model)}</a>` : x(q.vehicle_id)} · <a href="#/consultas?view=lista">Ver todas las consultas</a></p>` : ""}
       <div class="filters-bar"><input type="search" id="lq" placeholder="Buscar cliente, teléfono, unidad o mensaje" value="${x(q.q || "")}" aria-label="Buscar consultas">
         <div class="seg">${[["tablero", "Tablero"], ["lista", "Lista"]].map(([k, l]) => `<button class="${view === k ? "on" : ""}" data-view="${k}">${l}</button>`).join("")}</div></div>
       <div class="chips"><button class="chip ${q.unanswered ? "on" : ""}" data-f="unanswered">Sin responder</button><button class="chip ${q.followup ? "on" : ""}" data-f="followup">Seguimientos vencidos/hoy</button><button class="chip ${q.assigned === "me" ? "on" : ""}" data-f="assigned">Asignadas a mí</button></div>

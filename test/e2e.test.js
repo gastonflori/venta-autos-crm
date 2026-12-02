@@ -964,3 +964,28 @@ test("Ciclo 48: documentación pendiente según la última inspección", async (
   await ok("admin", "PUT", `/api/inspections/${id}`, { result: "aprobado", items });
   assert.ok(!(await ok("vendedor", "GET", "/api/vehicles?docs=1")).rows.some(z => z.id === v.id), "resuelto, sale de la lista");
 });
+
+test("Stock paginado: recorre todo el resultado y conserva filtros y permisos", async () => {
+  const insert = app.db.prepare("INSERT INTO vehicles (code, slug, brand, model, docs_pending, created_at, updated_at) VALUES (?, ?, 'PageFleet', ?, ?, ?, ?)");
+  const now = new Date().toISOString();
+  for (let i = 1; i <= 105; i++) insert.run(`PAG-${i}`, `pagefleet-${i}`, `Auto ${i}`, i === 1 ? "Título pendiente" : null, now, now);
+  const pages = [];
+  for (let page = 1; page <= 3; page++) {
+    const r = await ok("vendedor", "GET", `/api/vehicles?status=stock&q=PageFleet&paginate=1&page_size=40&page=${page}`);
+    assert.equal(r.total, 105);
+    assert.equal(r.pages, 3);
+    assert.equal(r.page, page);
+    assert.equal(r.rows.length, page === 3 ? 25 : 40);
+    assert.ok(r.rows.every(v => v.economics === undefined && v.purchase_price === undefined), "el vendedor no recibe costos");
+    pages.push(...r.rows.map(v => v.id));
+  }
+  assert.equal(new Set(pages).size, 105, "sin unidades duplicadas ni omitidas");
+  assert.deepEqual(pages, [...pages].sort((a, b) => b - a));
+  assert.equal((await ok("admin", "GET", "/api/vehicles?status=stock&q=PageFleet")).rows.length, 105, "los selectores existentes conservan la lista completa");
+  const docs = await ok("admin", "GET", "/api/vehicles?status=stock&q=PageFleet&docs=1&paginate=1&page_size=1");
+  assert.equal(docs.total, 1, "el filtro de documentación cuenta antes de paginar");
+  assert.equal(docs.rows[0].docs_pending, "Título pendiente");
+  const last = await ok("admin", "GET", "/api/vehicles?status=stock&q=PageFleet&paginate=1&page=999");
+  assert.equal(last.page, last.pages, "una página vieja se ajusta al último resultado");
+  assert.equal((await req("admin", "GET", "/api/vehicles?paginate=1&page_size=200")).status, 400);
+});

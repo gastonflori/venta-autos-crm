@@ -199,9 +199,11 @@ function coldVehicleIds(db, days = 15) {
     AND NOT EXISTS (SELECT 1 FROM leads l WHERE l.vehicle_id = v.id AND l.created_at >= ?)`).all(lim, lim).map(r => r.id);
 }
 // Documentación faltante según la última inspección de cada unidad (sección "Documentación", ítems sin OK ni "no aplica").
-function docIssuesByVehicle(db) {
+function docIssuesByVehicle(db, vehicleIds) {
+  if (vehicleIds && !vehicleIds.length) return new Map();
+  const only = vehicleIds ? `AND i.vehicle_id IN (${vehicleIds.map(() => "?").join(",")})` : "";
   const rows = db.prepare(`SELECT i.vehicle_id, it.label FROM inspection_items it JOIN inspections i ON i.id = it.inspection_id
-    WHERE i.id = (SELECT MAX(i2.id) FROM inspections i2 WHERE i2.vehicle_id = i.vehicle_id) AND it.section = 'Documentación' AND it.status IN ('pendiente','observado','mal') ORDER BY it.position`).all();
+    WHERE i.id = (SELECT MAX(i2.id) FROM inspections i2 WHERE i2.vehicle_id = i.vehicle_id) AND it.section = 'Documentación' AND it.status IN ('pendiente','observado','mal') ${only} ORDER BY it.position`).all(...(vehicleIds || []));
   const m = new Map(); for (const r of rows) { if (!m.has(r.vehicle_id)) m.set(r.vehicle_id, []); m.get(r.vehicle_id).push(r.label); }
   return m;
 }
@@ -358,15 +360,35 @@ module.exports = function register(app) {
       where.push("(v.brand LIKE ? OR v.model LIKE ? OR v.version LIKE ? OR v.code LIKE ? OR v.plate LIKE ? OR v.vin LIKE ? OR (v.brand || ' ' || v.model) LIKE ? OR EXISTS (SELECT 1 FROM customers c WHERE c.id = v.owner_customer_id AND c.name LIKE ?))");
       p.push(like, like, like, like, `%${q.q.toUpperCase().replace(/[\s-]/g, "")}%`, `%${q.q.toUpperCase()}%`, like, like);
     }
-    let rows = ctx.db.prepare(`SELECT v.* FROM vehicles v WHERE ${where.join(" AND ")} ORDER BY v.id DESC`).all(...p).map(v => vehicleOut(ctx, v));
+    const paginated = q.paginate === "1";
+    const pageSize = q.page_size === undefined ? 50 : Number(q.page_size);
+    const requestedPage = q.page === undefined ? 1 : Number(q.page);
+    if (paginated && (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100 || !Number.isInteger(requestedPage) || requestedPage < 1)) throw U.bad("Página o tamaño de página inválido");
+    const derived = q.incomplete === "1" || q.cold === "1" || q.stale === "1" || q.docs === "1";
+    const clause = where.join(" AND ");
+    let total, page = requestedPage;
+    if (paginated && !derived) {
+      total = ctx.db.prepare(`SELECT COUNT(*) n FROM vehicles v WHERE ${clause}`).get(...p).n;
+      page = Math.min(page, Math.max(1, Math.ceil(total / pageSize)));
+    }
+    const raw = paginated && !derived
+      ? ctx.db.prepare(`SELECT v.* FROM vehicles v WHERE ${clause} ORDER BY v.id DESC LIMIT ? OFFSET ?`).all(...p, pageSize, (page - 1) * pageSize)
+      : ctx.db.prepare(`SELECT v.* FROM vehicles v WHERE ${clause} ORDER BY v.id DESC`).all(...p);
+    let rows = raw.map(v => vehicleOut(ctx, v));
     const s = C.getSettings(ctx.db);
-    const docIss = docIssuesByVehicle(ctx.db);
+    const docIss = docIssuesByVehicle(ctx.db, paginated && !derived ? rows.map(v => v.id) : undefined);
     rows.forEach(v => { v.doc_issues = docIss.get(v.id) || []; });
     if (q.incomplete === "1") rows = rows.filter(v => ["listo", "publicado", "reservado"].includes(v.status) && v.publication_issues.length);
     if (q.cold === "1") { const ids = new Set(coldVehicleIds(ctx.db)); rows = rows.filter(v => ids.has(v.id)); }
     if (q.stale === "1") rows = rows.filter(v => C.STOCK_STATUSES.includes(v.status) && v.days_in_stock >= s.commercial.stale_days);
     if (q.docs === "1") { const lim = U.todayAR(s.commercial.doc_alert_days || 30); rows = rows.filter(v => (v.doc_issues.length && C.STOCK_STATUSES.includes(v.status)) || (v.docs_pending && !["entregado", "retirado"].includes(v.status)) || (v.vtv_until && v.vtv_until <= lim && C.STOCK_STATUSES.includes(v.status))); }
-    return { rows };
+    if (!paginated) return { rows };
+    if (derived) {
+      total = rows.length;
+      page = Math.min(page, Math.max(1, Math.ceil(total / pageSize)));
+      rows = rows.slice((page - 1) * pageSize, page * pageSize);
+    }
+    return { rows, total, page, page_size: pageSize, pages: Math.max(1, Math.ceil(total / pageSize)) };
   });
 
   r("POST", "/api/vehicles", { perm: "vehicles.write" }, ctx => {
