@@ -156,6 +156,7 @@
       ${fld("consignment_default_commission_pct", "Comisión de consignación predeterminada %", c.consignment_default_commission_pct, { type: "number", min: 0 })}
       ${fld("postsale_days", "Seguimiento posventa (días después de la entrega, separados por coma)", (c.postsale_days || []).join(", "), { hint: "Se crea una tarea por cada valor. Vacío = sin seguimiento automático." })}
       ${fld("doc_alert_days", "Avisar VTV por vencer con (días)", c.doc_alert_days || 30, { type: "number", step: 1, min: 1 })}</div>
+      ${fld("consignment_conditions", "Condiciones generales del acuerdo de consignación (se imprimen en el acuerdo)", c.consignment_conditions, { type: "textarea", full: true, rows: 4, hint: "Redactalas con tu asesor. El sistema no agrega cláusulas propias." })}
       ${fld("locations", "Ubicaciones / sucursales (una por línea)", (c.locations || []).join("\n"), { type: "textarea", full: true, rows: 3 })}
       <p class="muted small">El sistema no inventa tasas, recargos ni condiciones legales: todos los valores se definen acá o en cada operación.</p><div class="form-actions"><button class="btn">Guardar</button></div></form>`; }
     if (tab === "listas") { const l = s.lists; const ta = (k, label) => fld(k, label + " (una por línea)", (l[k] || []).join("\n"), { type: "textarea", rows: 6 });

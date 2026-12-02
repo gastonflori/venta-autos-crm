@@ -31,7 +31,11 @@ test.before(async () => {
   server = http.createServer(app.handler); await new Promise(r => server.listen(0, r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
-test.after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+test.after(async () => {
+  await new Promise((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
+  app.db.close();
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
 test("1. Inicio de sesión por rol y permisos aplicados en el servidor", async () => {
   assert.equal((await req("anon", "GET", "/api/vehicles")).status, 401);

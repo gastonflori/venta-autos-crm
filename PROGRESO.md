@@ -2,7 +2,7 @@
 
 Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar desde la "Próxima tarea".
 
-## Estado actual (último deploy: ciclo 13, verificar con list-deployments)
+## Estado actual (último deploy: ciclo 14, verificar con list-deployments)
 
 - **Producción:** https://venta-autos-crm-production.up.railway.app (sitio), `/panel` (panel interno) y `/mi-cuenta` (portal de clientes).
 - **Railway:** proyecto `ef1e4472-…`, servicio `venta-autos-crm` (`d919265e-…`), entorno production (`1c7a8a3e-…`) y volumen `/data` de 500 MB.
@@ -116,13 +116,19 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - **Bug corregido:** el atributo `data-count` del botón Arqueo chocaba con los contadores del menú lateral; se renombró a `data-arqueo`.
 - **Probado:** 27 pruebas E2E (nuevas: QR, arqueo y confirmación de fondos sin gastos a medias), prueba en navegador del arqueo y del aviso de fondos, y regresión de las 37 pantallas.
 
+### Ciclo 14 (01/12/2026): consignaciones
+- **Acuerdo de consignación imprimible** desde la ficha (solo usuarios que ven costos). Incluye los datos del consignante, la unidad (dominio, VIN, motor, km), el precio de publicación, el neto o la comisión, la vigencia, las condiciones particulares y las condiciones generales configurables en Parámetros. Por defecto van vacías: el sistema no agrega cláusulas propias.
+- **Bug corregido:** el chip "En preparación" de Stock no se resaltaba al llegar con `status=preparacion`.
+- **Deploy de los ciclos 11 a 13 verificado:** build con `npm ci` OK, chequeo de salud OK y migración 6 aplicada con respaldo previo.
+- **Bloqueo:** el control de permisos de la sesión rechazó la creación de una tarea programada que continuara los ciclos cada 4 horas. Se sigue trabajando dentro de la sesión.
+- **Probado:** 27 pruebas E2E e impresión del acuerdo con condiciones configuradas en el navegador.
+
 ## Tareas priorizadas
 
-1. Contrato/acuerdo de consignación imprimible con los datos cargados (sin cláusulas legales inventadas; texto de condiciones configurable).
-2. Chip "En preparación" de Stock: no se resalta cuando se llega con `status=preparacion` desde el tablero.
-3. Paginar `/api/vehicles` en el panel si el stock supera las 2.000 unidades.
-4. Integraciones que requieren credenciales (bloqueadas): WhatsApp Business API, SMTP, Mercado Libre, ARCA y respaldo del volumen de Railway (plan Pro).
+1. Recibos con numeración correlativa propia (hoy usan el id del movimiento) y reimpresión desde Caja.
+2. Paginar `/api/vehicles` en el panel si el stock supera las 2.000 unidades.
+3. Integraciones que requieren credenciales (bloqueadas): WhatsApp Business API, SMTP, Mercado Libre, ARCA y respaldo del volumen de Railway (plan Pro).
 
 ## Próxima tarea exacta
 
-Ciclo 14: acuerdo de consignación imprimible desde la ficha de una unidad en consignación (datos del consignante, unidad, precio pretendido, comisión, vencimiento y condiciones cargadas), más una plantilla de condiciones configurable en Configuración → Mensajes o Listas.
+Ciclo 15: botón "Recibo" en cada ingreso de Caja vinculado a un cliente (seña, cobro de venta, cuota), que reimprima el recibo interno con el saldo de la operación a esa fecha. Hoy solo se imprime desde la ficha de la venta.

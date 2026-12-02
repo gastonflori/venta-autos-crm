@@ -874,6 +874,7 @@ module.exports = function register(app) {
       if ("commission_base" in v) v.commission_base = U.oneOf(v.commission_base, ["margen", "precio"], { label: "Base de comisión" });
       if ("default_currency" in v) v.default_currency = U.currency(v.default_currency);
       if ("postsale_days" in v) v.postsale_days = (Array.isArray(v.postsale_days) ? v.postsale_days : String(v.postsale_days).split(/[,;\s]+/)).map(Number).filter(n => Number.isInteger(n) && n > 0 && n <= 730).slice(0, 6);
+      if ("consignment_conditions" in v) v.consignment_conditions = String(v.consignment_conditions || "").slice(0, 5000);
       if ("doc_alert_days" in v) v.doc_alert_days = U.num(v.doc_alert_days, { min: 1, max: 365, int: true, label: "Días de aviso de documentación" }) ?? 30;
     }
     if (key === "messages") {

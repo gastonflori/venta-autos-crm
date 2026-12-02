@@ -109,7 +109,7 @@
         <input type="search" id="sq" placeholder="Marca, modelo, dominio, VIN, código o consignante" value="${x(q.q || "")}" aria-label="Buscar en stock">
         <select id="so" aria-label="Origen"><option value="">Todos los orígenes</option>${Object.entries(L.meta.enums.origins).map(([k, l]) => `<option value="${k}" ${q.origin === k ? "selected" : ""}>${l}</option>`).join("")}</select>
       </div>
-      <div class="chips">${chips.map(([k, l]) => `<button class="chip ${cur === k ? "on" : ""}" data-st="${k}">${l}</button>`).join("")}
+      <div class="chips">${chips.map(([k, l]) => `<button class="chip ${cur === k || (k.includes(",") && k.split(",").includes(cur)) ? "on" : ""}" data-st="${k}">${l}</button>`).join("")}
         <button class="chip ${q.incomplete ? "on" : ""}" data-flag="incomplete">Publicación incompleta</button><button class="chip ${q.stale ? "on" : ""}" data-flag="stale">Baja rotación</button><button class="chip ${q.docs ? "on" : ""}" data-flag="docs">Documentación / VTV</button>
         ${L.can("vehicles.status") ? `<button class="chip ${q.deleted ? "on" : ""}" data-flag="deleted">Dados de baja</button>` : ""}</div>
       <p class="muted small">${d.rows.length} unidad(es)</p>
@@ -316,6 +316,7 @@
     if (["listo", "publicado", "reservado"].includes(v.status)) actionBtns.push(`<button class="btn ghost" data-adtext>Texto para publicar</button>`);
     actionBtns.push(`<button class="btn ghost" data-print>Imprimir ficha</button>`);
     if (["listo", "publicado", "reservado"].includes(v.status)) actionBtns.push(`<button class="btn ghost" data-sticker>Ficha de parabrisas</button>`);
+    if (v.origin === "consignacion" && L.can("vehicles.costs")) actionBtns.push(`<button class="btn ghost" data-consig-print>Acuerdo de consignación</button>`);
     if (L.can("vehicles.status") && !v.deleted_at && !["reservado", "vendido", "entregado"].includes(v.status)) actionBtns.push(`<button class="btn ghost danger" data-delete>Dar de baja</button>`);
     if (L.can("vehicles.status") && v.deleted_at) actionBtns.push(`<button class="btn" data-restore>Restaurar</button>`);
     const body = await tabContent(tab, v);
@@ -499,6 +500,23 @@
     }).catch(e => { mbox.innerHTML = `<p class="muted">${x(e.message)}</p>`; });
     $("[data-adtext]", m)?.addEventListener("click", () => adText(v));
     $("[data-sticker]", m)?.addEventListener("click", () => printSticker(v));
+    $("[data-consig-print]", m)?.addEventListener("click", async () => {
+      const owner = v.owner ? await L.get("/api/customers/" + v.owner.id).catch(() => v.owner) : null;
+      const c = L.meta.settings.commercial;
+      const comm = v.consignment_commission_type === "porcentaje" ? `${v.consignment_commission_value || 0}% del precio de venta` : v.consignment_commission_type === "fijo" ? money(v.consignment_commission_value, v.currency) : "—";
+      L.print("Acuerdo de consignación " + v.code, `<h2>Acuerdo de consignación de vehículo — ${x(v.code)}</h2>
+        <p>Fecha: ${date(v.intake_date || L.today())}</p>
+        <h2>Consignante (propietario)</h2><table><tbody><tr><th>Nombre</th><td>${x(owner?.name || "")}</td></tr><tr><th>Documento</th><td>${x([owner?.doc_type, owner?.doc_number].filter(Boolean).join(" ") || "")}</td></tr>
+          <tr><th>Teléfono</th><td>${x(owner?.phone || "")}</td></tr><tr><th>Domicilio</th><td>${x([owner?.address, owner?.city].filter(Boolean).join(", "))}</td></tr></tbody></table>
+        <h2>Vehículo</h2><table><tbody><tr><th>Unidad</th><td>${x(v.brand)} ${x(v.model)} ${x(v.version || "")} ${v.year || ""}</td></tr><tr><th>Dominio</th><td>${x(v.plate || "")}</td></tr>
+          <tr><th>VIN / chasis</th><td>${x(v.vin || "")}</td></tr><tr><th>N° de motor</th><td>${x(v.engine_number || "")}</td></tr><tr><th>Kilometraje al ingreso</th><td>${v.km !== null ? L.num(v.km) : ""}</td></tr><tr><th>Color</th><td>${x(v.color || "")}</td></tr></tbody></table>
+        <h2>Condiciones comerciales acordadas</h2><table><tbody><tr><th>Precio de publicación</th><td>${money(v.list_price, v.currency)}</td></tr>
+          ${v.consignment_owner_price ? `<tr><th>Importe neto para el consignante</th><td>${money(v.consignment_owner_price, v.currency)}</td></tr>` : ""}
+          <tr><th>Comisión de la agencia</th><td>${comm}</td></tr><tr><th>Vigencia de la consignación</th><td>${v.consignment_until ? "hasta el " + date(v.consignment_until) : "—"}</td></tr>
+          ${v.consignment_terms ? `<tr><th>Condiciones particulares</th><td>${x(v.consignment_terms).replace(/\n/g, "<br>")}</td></tr>` : ""}</tbody></table>
+        ${c.consignment_conditions ? `<h2>Condiciones generales</h2><p>${x(c.consignment_conditions).replace(/\n/g, "<br>")}</p>` : `<p class="muted">Condiciones generales: no configuradas (Configuración → Parámetros).</p>`}
+        <div class="sig"><div>Consignante</div><div>${x(L.meta.settings.business.name)}</div></div>`);
+    });
     $$("[data-td-print]", m).forEach(b => b.addEventListener("click", () => L.printTestDrive((v.test_drives || []).find(t => t.id === Number(b.dataset.tdPrint)))));
     $("[data-td]", m)?.addEventListener("click", () => L.actions.startTestDrive({ vehicle: v }));
     $("[data-td-back]", m)?.addEventListener("click", () => L.actions.finishTestDrive((v.test_drives || []).find(t => t.id === Number($("[data-td-back]", m).dataset.tdBack))));

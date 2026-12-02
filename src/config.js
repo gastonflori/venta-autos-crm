@@ -145,6 +145,7 @@ const DEFAULT_SETTINGS = {
     commission_base: "margen",
     commission_default_pct: 0,
     postsale_days: [7, 30],
+    consignment_conditions: "",
     doc_alert_days: 30,
     consignment_default_commission_pct: 0,
     locations: ["Salón", "Depósito", "Taller"]
