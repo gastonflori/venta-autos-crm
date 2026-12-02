@@ -1113,6 +1113,10 @@ module.exports = function register(app) {
       if ("commission_base" in v) v.commission_base = U.oneOf(v.commission_base, ["margen", "precio"], { label: "Base de comisión" });
       if ("default_currency" in v) v.default_currency = U.currency(v.default_currency);
       if ("postsale_days" in v) v.postsale_days = (Array.isArray(v.postsale_days) ? v.postsale_days : String(v.postsale_days).split(/[,;\s]+/)).map(Number).filter(n => Number.isInteger(n) && n > 0 && n <= 730).slice(0, 6);
+      if ("locations" in v) {
+        if (!Array.isArray(v.locations) || v.locations.length < 1 || v.locations.length > 100) throw U.bad("Ubicaciones: agregá entre 1 y 100 lugares");
+        v.locations = [...new Set(v.locations.map(z => U.str(z, { max: 60, required: true, label: "Ubicación" })))];
+      }
       if ("consignment_conditions" in v) v.consignment_conditions = String(v.consignment_conditions || "").slice(0, 5000);
       if ("sale_contract_clauses" in v) v.sale_contract_clauses = String(v.sale_contract_clauses || "").slice(0, 8000);
       if ("financing_plans" in v) {

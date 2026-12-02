@@ -58,6 +58,8 @@ function createApp({ dataDir = DATA_DIR, quiet = false } = {}) {
 
   require("./src/api")(app);
   require("./src/api-ops")(app);
+  require("./src/api-workshop")(app);
+  require("./src/api-marketplace")(app);
   const site = require("./src/site")(app);
 
   app.handler = async (req, res) => {
@@ -261,6 +263,11 @@ if (require.main === module) {
   const runBackup = () => { try { const n = app.autoBackup(); if (n) console.log("Respaldo automático creado: " + n); } catch (e) { console.error("[respaldo automático]", e.message); } };
   setTimeout(runBackup, 60 * 1000).unref();
   setInterval(runBackup, 60 * 60 * 1000).unref();
+  // La sincronización revisa los estados reales de las unidades y pausa los anuncios que ya no están disponibles.
+  let syncing=false;
+  const syncMarket=async()=>{if(syncing)return;syncing=true;try{await app.syncMarketplace();}catch(e){console.error("[Mercado Libre]",e.message)}finally{syncing=false}};
+  setTimeout(syncMarket,20000).unref();
+  setInterval(syncMarket,60000).unref();
 }
 
 module.exports = { createApp };

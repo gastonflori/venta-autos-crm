@@ -227,6 +227,8 @@ window.L = (function () {
   const NAV = [
     ["inicio", "Inicio", "M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"],
     ["stock", "Stock", "M5 16l1.5-5A2 2 0 0 1 8.4 9.5h7.2a2 2 0 0 1 1.9 1.5L19 16M3 16h18v3a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H6v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z", "vehicles.read"],
+    ["taller", "Taller", "M4 20l6-6M14 10l6-6M11 5a5 5 0 0 0 7 7l-9 9-5-5 9-9a5 5 0 0 0-2-2z", "vehicles.read"],
+    ["mercado-libre", "Mercado Libre", "M4 4h16v16H4zM4 9h16M8 13h8M8 17h5", "settings"],
     ["consultas", "Consultas", "M4 4h16v12H7l-3 3z", "leads.read"],
     ["clientes", "Clientes", "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0", "customers.read"],
     ["operaciones", "Reservas y ventas", "M4 7h16M4 12h16M4 17h10", "deals.read"],

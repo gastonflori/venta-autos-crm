@@ -1000,3 +1000,88 @@ test("Stock paginado: recorre todo el resultado y conserva filtros y permisos", 
   assert.equal(last.page, last.pages, "una página vieja se ajusta al último resultado");
   assert.equal((await req("admin", "GET", "/api/vehicles?paginate=1&page_size=200")).status, 400);
 });
+
+test("Taller: orden, seguimiento, costos en margen y Caja, cierre con pendientes", async () => {
+  const v=(await ok("admin","POST","/api/vehicles",{brand:"Honda",model:"Fit",currency:"ARS",purchase_price:5000000,list_price:8000000})).id;
+  app.db.prepare("UPDATE vehicles SET status='publicado' WHERE id=?").run(v);
+  const p=(await ok("admin","POST","/api/providers",{name:"Taller Pérez"})).id;
+  const o=(await ok("admin","POST","/api/work-orders",{vehicle_id:v,provider_id:p,title:"Frenos y servicio",budget:300000,location:"Taller"})).id;
+  assert.equal((await ok("admin","GET",`/api/vehicles/${v}`)).status,"preparacion","sale del catálogo al enviarlo al taller");
+  assert.equal((await ok("admin","GET",`/api/vehicles/${v}`)).location,"Taller");
+  const item=(await ok("admin","POST",`/api/work-orders/${o}/items`,{title:"Cambio de frenos",estimate:180000})).id;
+  assert.equal((await req("admin","PUT",`/api/work-orders/${o}`,{status:"terminada"})).status,400,"no se cierra con trabajos pendientes");
+  const update=await ok("admin","PUT",`/api/work-orders/${o}/items/${item}`,{status:"hecho",actual:220000});
+  const detail=await ok("admin","GET",`/api/work-orders/${o}`);
+  assert.equal(detail.actual,220000);assert.equal(detail.economics.preparation_costs,220000);
+  assert.equal(detail.economics.estimated_margin,2780000);
+  assert.ok(update.expense_id);
+  const payables=(await ok("admin","GET","/api/payables")).rows;
+  assert.ok(payables.some(e=>e.id===update.expense_id),"el gasto aparece en cuentas por pagar");
+  assert.equal((await req("vendedor","POST","/api/work-orders",{vehicle_id:v,title:"Sin permiso"})).status,403);
+  const seller=await ok("vendedor","GET",`/api/work-orders/${o}`);
+  assert.equal(seller.actual,undefined);assert.equal(seller.economics,undefined);assert.equal(seller.items[0].actual,undefined);
+  await ok("admin","PUT",`/api/work-orders/${o}`,{status:"terminada"});
+  assert.equal((await ok("admin","GET",`/api/work-orders/${o}`)).status,"terminada");
+  assert.equal((await ok("admin","GET",`/api/vehicles/${v}`)).status,"preparacion","terminar no publica automáticamente");
+  assert.equal((await req("admin","PUT",`/api/work-orders/${o}/items/${item}`,{actual:1})).status,400);
+});
+
+test("Ubicaciones configurables y fotos privadas de tasación", async () => {
+  await ok("admin","PUT","/api/settings/commercial",{value:{locations:["Agencia","Galpón","Depósito","Taller externo"]}});
+  assert.deepEqual((await ok("admin","GET","/api/settings")).commercial.locations,["Agencia","Galpón","Depósito","Taller externo"]);
+  assert.equal((await req("admin","PUT","/api/settings/commercial",{value:{locations:[]}})).status,400);
+  const a=(await ok("admin","POST","/api/appraisals",{brand:"Ford",model:"Ka",currency:"ARS"})).id;
+  const file=(await ok("admin","POST","/api/files",{owner_type:"appraisal",owner_id:a,kind:"photo",category:"Tasación",data:IMG,thumb:IMG,name:"frente.png"})).file;
+  assert.equal((await req("anon","GET",file.url,null,true)).status,401,"foto solo para el panel");
+  assert.ok((await ok("admin","GET","/api/appraisals")).rows.find(z=>z.id===a).photos.some(p=>p.id===file.id));
+});
+
+test("Mercado Libre: OAuth, publicación confirmada, pausa automática y permisos", async () => {
+  assert.equal((await req("admin","POST","/api/marketplace/connect",{})).status,400,"sin credenciales no inventa conexión");
+  const vars={MELI_APP_ID:"test-app",MELI_APP_SECRET:"test-secret",MELI_REDIRECT_URI:base+"/api/marketplace/callback",MELI_ENCRYPTION_KEY:"test-only-key-keep-private"};
+  Object.assign(process.env,vars);
+  const original=global.fetch;const calls=[];
+  global.fetch=(url,opts={})=>{
+    if(!String(url).startsWith("https://api.mercadolibre.com"))return original(url,opts);
+    calls.push({url:String(url),method:opts.method||"GET",body:opts.body?(opts.body instanceof URLSearchParams?Object.fromEntries(opts.body):JSON.parse(String(opts.body))):null});
+    const response=String(url).endsWith("/oauth/token")?{access_token:"test-token",refresh_token:"test-refresh",expires_in:10800,user_id:12345}:
+      String(url).endsWith("/classified_locations/countries/AR")?{states:[{id:"TUxBUENPUjQ5NjBa",name:"Santa Fe"}]}:
+      String(url).includes("/classified_locations/states/")?{cities:[{id:"TUxBQ0NPUjQ5NjBa",name:"Laguna Paiva"}]}:
+      opts.method==="POST"&&String(url).endsWith("/items")?{id:"MLA123456789",status:"active",permalink:"https://articulo.mercadolibre.com.ar/MLA123456789"}:
+      opts.method==="PUT"?{status:JSON.parse(opts.body).status}:{id:"MLA123456789",seller_id:12345,status:"active"};
+    return Promise.resolve(new Response(JSON.stringify(response),{status:200,headers:{"Content-Type":"application/json"}}));
+  };
+  try{
+    const v=(await ok("admin","POST","/api/vehicles",{brand:"Renault",model:"Sandero",version:"Privilege",year:2019,km:45000,plate:"AE123BB",vin:"9BWZZZ377VT004251",currency:"ARS",list_price:12000000})).id;
+    await ok("admin","POST",`/api/vehicles/${v}/photos`,{data:IMG,name:"auto.png"});
+    await ok("admin","PUT","/api/settings/business",{value:{whatsapp:"+54 9 342 555 1234"}});
+    app.db.prepare("UPDATE vehicles SET status='publicado' WHERE id=?").run(v);
+    assert.equal((await req("vendedor","GET","/api/marketplace")).status,403);
+    const authorization=await ok("admin","POST","/api/marketplace/connect",{});
+    const url=new URL(authorization.url);assert.equal(url.hostname,"auth.mercadolibre.com.ar");
+    assert.ok(url.searchParams.get("code_challenge"));
+    const cb=await req("anon","GET","/api/marketplace/callback?state="+url.searchParams.get("state")+"&code=test-code",null,true);
+    assert.equal(cb.status,302);
+    assert.equal((await ok("admin","GET","/api/marketplace")).connected,true);
+    const states=await ok("admin","GET","/api/marketplace/locations");assert.equal(states.rows[0].name,"Santa Fe");
+    const cities=await ok("admin","GET","/api/marketplace/locations?state="+states.rows[0].id);assert.equal(cities.rows[0].name,"Laguna Paiva");
+    assert.equal((await req("admin","POST",`/api/marketplace/${v}/publish`,{category_id:"MLA1744"})).status,400,"falta ciudad");
+    const publish=await ok("admin","POST",`/api/marketplace/${v}/publish`,{category_id:"MLA1744",city_id:"TUxBQ0NPUjQ5NjBa"});
+    assert.equal(publish.item_id,"MLA123456789");
+    assert.equal((await req("admin","POST",`/api/marketplace/${v}/publish`,{category_id:"MLA1744",city_id:"x"})).status,400,"no duplica aviso");
+    const payload=calls.find(c=>c.method==="POST"&&c.url.endsWith("/items")).body;
+    assert.equal(payload.buying_mode,"classified");assert.equal(payload.channels[0],"marketplace");assert.equal(payload.pictures.length,1);
+    assert.equal(payload.seller_contact.country_code2,"54");
+    app.db.prepare("UPDATE vehicles SET status='reservado' WHERE id=?").run(v);
+    await app.syncMarketplace();
+    assert.equal((await ok("admin","GET","/api/marketplace")).rows.find(z=>z.id===v).listing_status,"paused");
+    assert.ok(calls.some(c=>c.method==="PUT"&&c.body.status==="paused"));
+    assert.equal((await req("admin","POST",`/api/marketplace/${v}/status`,{status:"active"})).status,400,"reservada no se reactiva");
+    app.db.prepare("UPDATE vehicles SET status='publicado' WHERE id=?").run(v);
+    await app.syncMarketplace();assert.ok(calls.some(c=>c.method==="PUT"&&c.body.status==="active"));
+    app.db.prepare("UPDATE vehicles SET list_price=12500000 WHERE id=?").run(v);
+    await app.syncMarketplace();assert.ok(calls.some(c=>c.method==="PUT"&&c.body.price===12500000),"el precio cambiado se actualiza en el aviso");
+    await ok("admin","POST",`/api/marketplace/${v}/status`,{status:"paused"});
+    const n=calls.length;await app.syncMarketplace();assert.equal(calls.length,n,"pausa manual no se deshace");
+  }finally{global.fetch=original;for(const k of Object.keys(vars))delete process.env[k];}
+});

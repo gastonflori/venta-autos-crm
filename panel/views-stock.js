@@ -273,7 +273,7 @@
       ${fld("featured", "Destacar en la página principal", v.featured, { type: "checkbox" })}
     </fieldset>
     <fieldset><legend>Ubicación y responsable</legend><div class="grid3">
-      ${fld("location", "Ubicación física", v.location, { list: "dl-loc" })}<datalist id="dl-loc">${(s.commercial.locations || []).map(l => `<option>${x(l)}</option>`).join("")}</datalist>
+      ${fld("location", "Ubicación física", v.location, { type: "select", options: [...new Set([...(s.commercial.locations || []), v.location].filter(Boolean))] })}${L.can("settings") ? `<a class="small" href="#/config?tab=ubicaciones">+ Agregar o editar lugares</a>` : ""}
       ${fld("assigned_user_id", "Responsable", v.assigned_user_id, { type: "select", options: L.userOptions() })}
       ${fld("warranty_info", "Garantía ofrecida", v.warranty_info, { ph: "Ej: 3 meses motor y caja" })}
     </div>
@@ -404,7 +404,7 @@
     switch (tab) {
       case "resumen": {
         const kv = (k, val) => val === null || val === undefined || val === "" ? "" : `<div><dt>${k}</dt><dd>${val}</dd></div>`;
-        return `<div class="cols2"><div class="card"><div class="card-head"><h3>Datos generales</h3>${L.can("vehicles.write") && !v.deleted_at ? `<button class="btn small" data-edit>Editar</button>` : ""}</div>
+        return `<div class="card work-link"><div><b>Taller y preparación</b><p class="muted">Seguí trabajos, presupuesto y gastos vinculados a esta unidad.</p></div><a class="btn small" href="#/taller?vehicle_id=${v.id}">Ver órdenes de taller</a>${L.can("expenses.write")&&!v.deleted_at?`<a class="btn small ghost" href="#/taller?vehicle_id=${v.id}">+ Orden de taller</a>`:""}</div><div class="cols2"><div class="card"><div class="card-head"><h3>Datos generales</h3>${L.can("vehicles.write") && !v.deleted_at ? `<button class="btn small" data-edit>Editar</button>` : ""}</div>
           <dl class="kv">${kv("Marca", x(v.brand))}${kv("Modelo", x(v.model))}${kv("Versión", x(v.version))}${kv("Año", v.year)}${kv("Km", v.km !== null ? L.num(v.km) : null)}${kv("Combustible", x(v.fuel))}${kv("Transmisión", x(v.transmission))}
           ${kv("Motor", x(v.engine))}${kv("Color", x(v.color))}${kv("Carrocería", x(v.body_type))}${kv("Puertas", v.doors)}${kv("Tracción", x(v.traction))}${kv("Condición", v.condition === "0km" ? "0 km" : "Usado")}
           ${kv("Dominio", x(v.plate))}${kv("VTV hasta", v.vtv_until ? `<span class="${v.vtv_until <= L.today(30) ? "warn-t" : ""}">${date(v.vtv_until)}</span>` : null)}${kv("Documentación pendiente", v.docs_pending ? `<span class="warn-t">${x(v.docs_pending)}</span>` : null)}${kv("VIN / chasis", x(v.vin))}${kv("N° motor", x(v.engine_number))}${kv("Ubicación", x(v.location))}${kv("Ingreso", date(v.intake_date))}${kv("Responsable", x(v.assigned_user_name))}

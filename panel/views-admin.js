@@ -67,15 +67,36 @@
         { l: "Estado", f: a => L.badge(a.status) + (a.vehicle_code ? `<br><a href="#/vehiculo/${a.vehicle_id}">${x(a.vehicle_code)}</a>` : "") },
         { l: "", f: a => a.status !== "convertida" ? `<button class="link small" data-edit="${a.id}">Editar</button> ${L.can("vehicles.write") && ["aceptada", "ofertada"].includes(a.status) ? `<button class="btn small" data-convert="${a.id}">Ingresar a stock</button>` : ""}` : "" }], { empty: "Sin tasaciones." })}</div>`;
   };
-  const appForm = (a = {}) => L.formModal({ title: a.id ? "Editar tasación" : "Nueva tasación", wide: true, fields: `
+  const appForm = (a = {}) => {
+    let photos = [];
+    return L.formModal({ title: a.id ? "Editar tasación" : "Nueva tasación", wide: true, fields: `
     ${a.customer_id ? `<input type="hidden" name="customer_id" value="${a.customer_id}"><p>Cliente: <b>${x(a.customer_name)}</b></p>` : L.customerPicker("customer_id", "Cliente (opcional)")}
     <div class="grid3">${fld("brand", "Marca", a.brand, { required: true })}${fld("model", "Modelo", a.model, { required: true })}${fld("version", "Versión", a.version)}${fld("year", "Año", a.year, { type: "number" })}${fld("km", "Km", a.km, { type: "number" })}${fld("plate", "Dominio", a.plate)}
     ${fld("currency", "Moneda", a.currency || "ARS", { type: "select", empty: false, options: ["ARS", "USD"] })}${fld("market_value", "Valor de mercado (referencia)", a.market_value, { type: "number" })}${fld("offered_value", "Valor ofrecido al cliente", a.offered_value, { type: "number" })}
     ${fld("expected_list_price", "Precio de venta esperado", a.expected_list_price, { type: "number" })}${fld("estimated_costs", "Costos de preparación estimados", a.estimated_costs, { type: "number" })}
     ${fld("status", "Estado", a.status || "pendiente", { type: "select", empty: false, options: [["pendiente", "Pendiente"], ["ofertada", "Ofertada"], ["aceptada", "Aceptada"], ["rechazada", "Rechazada"]] })}</div>
-    ${fld("condition_notes", "Estado de la unidad / observaciones", a.condition_notes, { type: "textarea", full: true })}`,
-    onOpen: f => L.bindPickers(f),
-    submit: async d => { const body = { ...d, customer_id: d.customer_id || undefined }; if (a.id) await L.put("/api/appraisals/" + a.id, body); else await L.post("/api/appraisals", body); L.toast("Tasación guardada"); L.render(); } });
+    ${fld("condition_notes", "Estado de la unidad / observaciones", a.condition_notes, { type: "textarea", full: true })}
+    <div class="app-upload"><h3>Fotos de la unidad</h3><p class="muted small">Podés sacar fotos con el celular o elegirlas de la galería. Quedan privadas en la tasación.</p><div class="actions"><label class="btn ghost upl">📷 Sacar foto<input type="file" accept="image/*" capture="environment" data-app-camera hidden></label><label class="btn ghost upl">+ Elegir fotos<input type="file" accept="image/*" multiple data-app-photos hidden></label></div><div data-app-preview class="app-preview">${(a.photos||[]).map(p=>`<img src="${x(p.thumb)}" alt="Foto de tasación">`).join("")}</div><p class="muted small" data-app-count>${(a.photos||[]).length} foto(s) guardadas</p></div>`,
+    onOpen: f => {
+      L.bindPickers(f);
+      const preview=$("[data-app-preview]",f),count=$("[data-app-count]",f);
+      $$('[data-app-camera],[data-app-photos]',f).forEach(input=>input.addEventListener("change",()=>{
+        const selected=Array.from(input.files||[]);if(photos.length+selected.length>12){L.toast("Máximo 12 fotos por carga","err");return;}
+        photos.push(...selected);selected.forEach(file=>{const img=document.createElement("img"),url=URL.createObjectURL(file);img.onload=()=>URL.revokeObjectURL(url);img.src=url;img.alt=file.name;preview.appendChild(img)});
+        count.textContent=`${(a.photos||[]).length} guardadas · ${photos.length} nuevas para subir`;input.value="";
+      }));
+    },
+    submit: async d => {
+      const body = { ...d, customer_id: d.customer_id || undefined };
+      let id=a.id;
+      if(id)await L.put("/api/appraisals/"+id,body);else id=(await L.post("/api/appraisals",body)).id;
+      let ok=0;const errors=[];
+      for(const file of photos){try{const img=await L.resizeImage(file);await L.post("/api/files",{owner_type:"appraisal",owner_id:id,kind:"photo",category:"Tasación",...img});ok++;}catch(ex){errors.push(file.name+": "+ex.message)}}
+      if(errors.length)L.toast(`${ok} fotos subidas; ${errors.length} fallaron. Podés reintentar desde Editar: ${errors[0]}`,"err");
+      else L.toast(`Tasación guardada${ok?` con ${ok} foto(s)`:""}`);
+      L.render();
+    } });
+  };
   L.views.tasaciones.after = m => {
     $("[data-new]", m).addEventListener("click", () => appForm());
     $$("[data-edit]", m).forEach(b => b.addEventListener("click", () => appForm(L._apps.find(a => a.id === Number(b.dataset.edit)))));
@@ -142,7 +163,7 @@
   };
 
   // ---------- Configuración ----------
-  const CTABS = [["agencia", "Agencia"], ["sitio", "Sitio público"], ["comercial", "Parámetros"], ["listas", "Listas"], ["mensajes", "Mensajes"], ["checklist", "Checklist de ingreso"], ["usuarios", "Usuarios"], ["respaldo", "Respaldo"], ["demo", "Datos de demostración"], ["integraciones", "Integraciones"]];
+  const CTABS = [["agencia", "Agencia"], ["sitio", "Sitio público"], ["comercial", "Parámetros"], ["ubicaciones", "Ubicaciones"], ["listas", "Listas"], ["mensajes", "Mensajes"], ["checklist", "Checklist de ingreso"], ["usuarios", "Usuarios"], ["respaldo", "Respaldo"], ["demo", "Datos de demostración"], ["integraciones", "Integraciones"]];
   // Guías operativas: separar lo que ya funciona de las API que todavía no están implementadas.
   const INTEGRATIONS = [
     { id: "whatsapp", name: "WhatsApp: botones y recordatorios", status: "Manual, disponible", color: "green", detail: "Abre WhatsApp con un mensaje preparado; una persona confirma el envío.",
@@ -160,11 +181,11 @@
       options: ["Invitaciones y avisos por correo", "Recuperación de contraseña con enlaces de un solo uso", "Registro de entregas y errores"],
       steps: ["Elegí un proveedor de correo transaccional y verificá el dominio remitente.", "Definí qué avisos se enviarán y a quién.", "La conexión SMTP/API y la recuperación segura deben implementarse y probarse antes de cargar las credenciales en Railway."],
       needs: "Dominio de envío, proveedor, credenciales y dirección remitente. No guardes contraseñas de correo en una nota del CRM.", link: "#/config?tab=usuarios", linkLabel: "Gestionar usuarios" },
-    { id: "marketplace", name: "Mercado Libre y portales de avisos", status: "Publicación manual", color: "amber", detail: "El catálogo se exporta; no hay sincronización ni importación automática de consultas.",
-      current: "Podés preparar texto y fotos desde la ficha y exportar el stock en CSV. La publicación en portales se hace manualmente.",
-      options: ["Publicar y actualizar anuncios por unidad", "Relacionar cada anuncio con el auto del stock", "Importar consultas con fuente y evitar duplicados", "Pausar anuncios al reservar o vender, tras comprobar el estado"],
-      steps: ["Completá fotos, precio y ficha de cada unidad; revisá la publicación antes de enviarla.", "Para Mercado Libre, registrá una aplicación y autorizá la cuenta de la agencia mediante OAuth.", "La sincronización de anuncios y consultas requiere desarrollo, pruebas con la cuenta y gestión segura de tokens. Mientras tanto, publicá manualmente."],
-      needs: "Cuenta de concesionaria, aplicación autorizada, permisos OAuth y condiciones del portal. Nunca ingreses la contraseña de Mercado Libre en Lake Motors.", link: "#/stock?status=publicado", linkLabel: "Ver unidades publicadas", docs: "https://developers.mercadolibre.com.ar/vehiculos-gestiona-preguntas-y-contactos" },
+    { id: "marketplace", name: "Mercado Libre y portales de avisos", status: "Requiere conectar cuenta", color: "amber", detail: "Módulo de avisos disponible; se activa al autorizar la cuenta y configurar la aplicación en Railway.",
+      current: "Mercado Libre tiene un módulo propio: comprueba datos de cada auto, publica y vincula avisos con confirmación de la API, permite pausar o reactivar y revisa cada minuto si un auto reservado, vendido o retirado debe pausarse. Otros portales siguen siendo manuales.",
+      options: ["Publicar autos desde la ficha preparada", "Vincular un anuncio existente sin duplicarlo", "Pausar y reactivar con confirmación de Mercado Libre", "Ver errores de sincronización y estado del aviso"],
+      steps: ["Completá fotos, precio, versión, dominio y VIN del auto.", "Solicitá acceso de desarrollador y verificá el paquete de publicaciones de vehículos en la cuenta.", "Configurá APP ID, Secret, clave de cifrado y URL de retorno en Railway; autorizá desde el módulo Mercado Libre.", "Elegí provincia, ciudad y categoría antes de publicar. Revisá la respuesta y el estado del aviso."],
+      needs: "Cuenta de agencia y paquete de vehículos, aplicación aprobada, permiso OAuth y credenciales guardadas en Railway. La publicación puede consumir cupo; no ingreses tu contraseña en Lake Motors.", link: "#/mercado-libre", linkLabel: "Abrir Mercado Libre", docs: "https://developers.mercadolibre.com.ar/publica-vehiculos" },
     { id: "dnrpa", name: "DNRPA: dominio y verificación", status: "Registro manual", color: "amber", detail: "La inspección guarda número, fecha y comprobantes; no consulta registros oficiales.",
       current: "La ficha permite registrar controles internos y adjuntar documentos privados. Un ítem oficial exige número de comprobante para marcarlo verificado.",
       options: ["Informe de dominio", "Verificación física/policial", "Constancias y pendientes de documentación"],
@@ -228,8 +249,8 @@
       ${fld("financing_note", "Aclaración del simulador", c.financing_note, { full: true })}
       ${fld("sale_contract_clauses", "Cláusulas del boleto de compraventa (se imprimen en el boleto; una por línea)", c.sale_contract_clauses, { type: "textarea", full: true, rows: 5, hint: "Vacío por defecto: el sistema no agrega texto legal. Te conviene que las redacte o revise tu asesor." })}
       ${fld("consignment_conditions", "Condiciones generales del acuerdo de consignación (se imprimen en el acuerdo)", c.consignment_conditions, { type: "textarea", full: true, rows: 4, hint: "Redactalas con tu asesor. El sistema no agrega cláusulas propias." })}
-      ${fld("locations", "Ubicaciones / sucursales (una por línea)", (c.locations || []).join("\n"), { type: "textarea", full: true, rows: 3 })}
       <p class="muted small">El sistema no inventa tasas, recargos ni condiciones legales: todos los valores se definen acá o en cada operación.</p><div class="form-actions"><button class="btn">Guardar</button></div></form>`; }
+    if (tab === "ubicaciones") body = `<form class="form card" data-locations><h3>Ubicaciones de vehículos</h3><p class="muted">Agregá un lugar por línea: Agencia, Galpón, Depósito, Taller externo, etc. Luego elegí el lugar desde la ficha de cada unidad. Renombrar o quitar un lugar de esta lista no cambia las fichas existentes.</p>${fld("locations", "Lugares (uno por línea)", (s.commercial.locations || []).join("\n"), { type: "textarea", full: true, rows: 8 })}<div class="form-actions"><button class="btn">Guardar ubicaciones</button></div></form>`;
     if (tab === "listas") { const l = s.lists; const ta = (k, label) => fld(k, label + " (una por línea)", (l[k] || []).join("\n"), { type: "textarea", rows: 6 });
       body = `<form class="form card" data-key="lists"><div class="grid2">${ta("expense_categories", "Categorías de gastos de unidades")}${ta("general_categories", "Categorías de ingresos/egresos generales")}${ta("payment_methods", "Medios de pago")}${ta("lead_sources", "Orígenes de consultas")}${ta("lost_reasons", "Motivos de descarte")}${ta("delivery_checklist", "Checklist de entrega (se crea en cada venta)")}${ta("transfer_steps", "Pasos del trámite de transferencia (se crean en cada venta)")}</div>
       ${ta("features", "Equipamiento sugerido")}<div class="form-actions"><button class="btn">Guardar</button></div></form>`; }
@@ -274,9 +295,15 @@
     $$("form[data-key]", m).forEach(f => f.addEventListener("submit", async e => {
       e.preventDefault(); const key = f.dataset.key; let v = L.formData(f);
       if (key === "lists") Object.keys(v).forEach(k => { v[k] = String(v[k]).split("\n").map(z => z.trim()).filter(Boolean); });
-      if (key === "commercial") v.locations = String(v.locations).split("\n").map(z => z.trim()).filter(Boolean);
+      if (key === "commercial" && "locations" in v) v.locations = String(v.locations).split("\n").map(z => z.trim()).filter(Boolean);
       try { await L.put("/api/settings/" + key, { value: v }); await L.reloadMeta(); L.toast("Configuración guardada"); L.render(); } catch (ex) { L.fail(ex); }
     }));
+    $("[data-locations]", m)?.addEventListener("submit", async e => {
+      e.preventDefault(); const input = e.currentTarget.elements.locations;
+      const locations = [...new Set(input.value.split("\n").map(z => z.trim()).filter(Boolean))];
+      if (!locations.length) return L.toast("Agregá por lo menos una ubicación", "err");
+      try { await L.put("/api/settings/commercial", { value: { locations } }); await L.reloadMeta(); L.toast("Ubicaciones guardadas"); L.render(); } catch (ex) { L.fail(ex); }
+    });
     $("[data-logo]", m)?.addEventListener("change", async e => { try { const img = await L.resizeImage(e.target.files[0], 512, 0.9); await L.post("/api/settings/logo", { data: img.data }); await L.reloadMeta(); L.toast("Logo actualizado"); location.reload(); } catch (ex) { L.fail(ex); } });
     $("[data-add-ck]", m)?.addEventListener("click", () => $("#ckl", m).insertAdjacentHTML("beforeend", ckRow()));
     $("#ckl", m)?.addEventListener("click", e => { if (e.target.closest("[data-rm]")) e.target.closest(".ck-row").remove(); });

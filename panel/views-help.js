@@ -98,14 +98,34 @@
     { id: "config", title: "Configuración, integraciones y permisos", route: "#/config", tags: "configurar agencia usuario rol integracion whatsapp correo mercado libre arca", steps: [
       "En Agencia completá nombre, logo, dirección, teléfono, WhatsApp, correo y redes. En Sitio público ajustá la presentación; en Parámetros definí reglas comerciales.",
       "Mensajes controla plantillas manuales; Checklist de ingreso y Listas definen opciones futuras. Usuarios permite asignar roles y restablecer acceso.",
-      "En Integraciones tocá cada servicio: se abre una guía con estado real, opciones, requisitos y pasos. Solo el número público de WhatsApp tiene configuración directa allí.",
-      "WhatsApp API, correo automático, Mercado Libre, ARCA y pagos online no están conectados todavía. No pegues credenciales en campos de texto comunes."
+      "En Integraciones tocá cada servicio: se abre una guía con estado, opciones, requisitos y pasos. El número público de WhatsApp tiene configuración directa allí; Mercado Libre tiene un módulo propio.",
+      "WhatsApp API, correo automático, ARCA y pagos online no están conectados todavía. Mercado Libre requiere autorizar la cuenta antes de publicar. No pegues credenciales en campos de texto comunes."
     ] },
     { id: "respaldo", title: "Respaldo y datos reales", route: "#/config?tab=respaldo", tags: "backup copia seguridad restaurar nube fotos documentos database", steps: [
       "La base de clientes, stock, ventas y cuotas vive en el volumen persistente /data de Railway; las fotos y documentos en /data/uploads.",
       "El sistema crea una copia diaria de la base y conserva las últimas 14 en el mismo volumen. Esto no protege ante una pérdida completa del volumen.",
       "Antes de cargar datos reales y al menos cada semana, entrá a Configuración → Respaldo → Descargar respaldo completo (.tar.gz). Guardalo fuera de Railway y verificá que abra.",
       "El archivo completo contiene autos-crm.db y uploads. Protegelo: incluye datos privados de clientes. La restauración requiere detener el servicio y reemplazar ambos componentes."
+    ] },
+    { id: "taller", title: "Taller y preparación", route: "#/taller", tags: "taller reparación repuestos orden trabajos presupuesto costo margen proveedor ubicación", steps: [
+      "Desde Taller → Enviar auto al taller elegí la unidad, el proveedor, la fecha prevista, la ubicación y un presupuesto máximo si lo tenés.",
+      "Si el vehículo estaba publicado, pasa a Preparación y se retira del catálogo. Cada orden queda en la ficha de la unidad y en el tablero Taller.",
+      "Agregá un trabajo por reparación o repuesto. Cambiá su estado entre pendiente, en curso, en espera y hecho; anotá el diagnóstico y el costo estimado.",
+      "Cuando conozcas el importe final, cargá Costo real en el trabajo. Se genera un único gasto de esa unidad: aparece en Caja → Cuentas por pagar y actualiza costo total y margen.",
+      "No cierres la orden si quedan trabajos pendientes. Una orden terminada no publica automáticamente el vehículo: revisá la unidad y cambiá su estado desde Stock."
+    ] },
+    { id: "mercado", title: "Mercado Libre", route: "#/mercado-libre", tags: "mercadolibre publicar pausa aviso sincronizar cuenta oauth paquete", steps: [
+      "Abrí Mercado Libre. Primero la agencia debe tener acceso de desarrollador y un paquete de avisos de vehículos. Configurá las credenciales de la aplicación en Railway.",
+      "Desde el módulo autorizá la cuenta mediante OAuth. La contraseña de Mercado Libre se ingresa solo en el sitio de Mercado Libre.",
+      "Completá en Stock fotos públicas, precio, marca, modelo, versión, año, kilómetros, dominio y VIN. El módulo indica faltantes por unidad.",
+      "Al publicar confirmá categoría, provincia y ciudad desde los selectores. El sistema guarda el aviso solo cuando la API confirma la creación; los errores y avisos en revisión quedan visibles.",
+      "Al reservar, vender o retirar, el sistema intenta pausar el aviso. Revisá el estado y los errores en el módulo. Si ya existe un aviso, vinculalo para evitar duplicados."
+    ] },
+    { id: "ubicaciones", title: "Ubicaciones y depósitos", route: "#/config?tab=ubicaciones", tags: "galpón deposito agencia sucursal lugar ubicación taller", steps: [
+      "En Configuración → Ubicaciones cargá un lugar por línea: Agencia, Galpón, Depósito, Taller externo u otro sitio real.",
+      "Guardá. Al ingresar o editar una unidad, elegí Ubicación física del selector. Se ve en Stock, en la ficha y en Taller.",
+      "La orden de Taller puede cambiar la ubicación del vehículo al enviarlo. Al regresar, actualizá la ficha para saber dónde está realmente.",
+      "Quitar o renombrar un lugar en Configuración no modifica las fichas ya registradas: revisalas si moviste vehículos."
     ] }
   ];
   const FAQ = [
@@ -121,7 +141,10 @@
     ["¿Cómo hago una reserva con seña?", "Desde una unidad disponible tocá Reservar, elegí cliente, fecha de vencimiento, importe y cuenta de la seña. Revisá el comprobante y el nuevo estado de la unidad.", "reservas"],
     ["¿Qué pasa con la seña al vender?", "La venta vinculada a la reserva considera esa seña en el saldo. Verificá los importes antes de registrar otro cobro para no duplicarlo.", "reservas"],
     ["¿Dónde veo una deuda del cliente?", "En su ficha y en Cuotas → Saldos por operación. Si le habilitaste Mi cuenta, el cliente también puede ver su estado de cuenta.", "cuotas"],
-    ["¿Cómo publico en Mercado Libre?", "Hoy se hace manualmente con texto, fotos y exportación CSV de la ficha/stock. La sincronización por API y la importación de consultas requieren OAuth y desarrollo adicional.", "config"],
+    ["¿Cómo publico en Mercado Libre?", "Abrí Mercado Libre y conectá la cuenta autorizada. Necesitás un paquete de vehículos, la aplicación configurada en Railway y una ficha completa. Confirmá categoría e ID de ciudad al publicar; mirá allí el estado confirmado.", "mercado"],
+    ["¿Cómo sigo reparaciones y el margen de un auto?", "En Taller abrí una orden para la unidad y agregá trabajos. Cargá el importe real en cada trabajo: genera el gasto de unidad y recalcula el margen sin duplicarlo en Caja.", "taller"],
+    ["¿Dónde agrego Galpón, Depósito o Agencia?", "En Configuración → Ubicaciones. Después elegí el lugar en el campo Ubicación física de cada unidad; no cambia automáticamente los autos anteriores.", "ubicaciones"],
+    ["¿Puedo sacar fotos al hacer una tasación desde el celular?", "Sí. En Nueva tasación tocá Sacar foto o Elegir fotos, revisá las vistas previas y guardá. Las fotos se adjuntan como privadas y aparecen en la lista de Tasaciones.", "tasaciones"],
     ["¿Los recibos sirven como factura de ARCA?", "No. Son comprobantes internos de gestión. La facturación electrónica debe emitirse por un sistema autorizado hasta implementar ARCA.", "config"],
     ["¿Dónde están mis datos y cómo los respaldo?", "En el volumen /data de Railway. Configuración → Respaldo permite descargar una copia completa de base, fotos y documentos; guardala fuera de Railway.", "respaldo"],
     ["¿Se respaldan también las fotos?", "La copia automática diaria contiene solo la base. El botón Descargar respaldo completo incluye base, fotos y documentos. Verificá el .tar.gz descargado.", "respaldo"],

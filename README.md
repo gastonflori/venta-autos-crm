@@ -24,6 +24,7 @@ Para cargar datos de prueba: **Configuración → Datos de demostración**. Todo
 
 - El deploy es automático: cada push a `main` dispara un build con `Dockerfile` y `railway.toml`, que incluye el healthcheck `/api/health`.
 - Variables: `DATA_DIR=/data`, `NODE_ENV=production`, `BOOTSTRAP_ADMIN_*`.
+- Para conectar Mercado Libre: `MELI_APP_ID`, `MELI_APP_SECRET`, `MELI_REDIRECT_URI` (URL exacta `https://venta-autos-crm-production.up.railway.app/api/marketplace/callback`) y `MELI_ENCRYPTION_KEY` (cadena aleatoria larga y estable). Configurar la misma URL de retorno en la aplicación aprobada de Mercado Libre. La cuenta necesita paquete de publicaciones para vehículos. Nunca guardar credenciales en el repositorio. Opcional: `MELI_PUBLIC_URL` si las fotos públicas se sirven desde otro dominio HTTPS. Revisar estado y errores desde Panel → Mercado Libre antes de asumir que un anuncio fue pausado o publicado.
 - Volumen montado en `/data`. Ahí viven `autos-crm.db`, `uploads/public` (fotos del sitio), `uploads/private` (documentos) y `backups/`.
 
 ## Roles y permisos (se aplican en el servidor)

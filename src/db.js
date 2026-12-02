@@ -380,6 +380,43 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_inspection_items_insp ON inspection_items(inspection_id);
       CREATE INDEX IF NOT EXISTS idx_inspections_vehicle ON inspections(vehicle_id);
     `
+  },
+  {
+    id: 13,
+    name: "ordenes_de_taller",
+    sql: `
+      CREATE TABLE work_orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+        provider_id INTEGER REFERENCES providers(id), title TEXT NOT NULL, notes TEXT,
+        status TEXT NOT NULL DEFAULT 'pendiente' CHECK(status IN ('pendiente','en_curso','en_espera','terminada','cancelada')),
+        opened_at TEXT NOT NULL, due_at TEXT, completed_at TEXT, budget REAL,
+        created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE INDEX idx_work_orders_vehicle ON work_orders(vehicle_id, status);
+      CREATE TABLE work_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES work_orders(id),
+        title TEXT NOT NULL, notes TEXT,
+        status TEXT NOT NULL DEFAULT 'pendiente' CHECK(status IN ('pendiente','en_curso','en_espera','hecho','cancelado')),
+        estimate REAL, actual REAL, expense_id INTEGER REFERENCES expenses(id),
+        due_at TEXT, completed_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE INDEX idx_work_items_order ON work_items(order_id);
+      CREATE TABLE work_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES work_orders(id),
+        item_id INTEGER REFERENCES work_items(id), user_id INTEGER REFERENCES users(id),
+        at TEXT NOT NULL, summary TEXT NOT NULL);
+      CREATE INDEX idx_work_events_order ON work_events(order_id, id);
+    `
+  },
+  {
+    id: 14,
+    name: "mercado_libre_vehiculos",
+    sql: `
+      CREATE TABLE marketplace_auth (id INTEGER PRIMARY KEY CHECK(id=1), seller_id TEXT NOT NULL, token_cipher TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE marketplace_states (state_hash TEXT PRIMARY KEY, verifier TEXT NOT NULL, expires_at TEXT NOT NULL);
+      CREATE TABLE marketplace_listings (
+        vehicle_id INTEGER PRIMARY KEY REFERENCES vehicles(id), item_id TEXT NOT NULL UNIQUE,
+        permalink TEXT, status TEXT NOT NULL, desired_status TEXT, manual_pause INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT, last_sync_at TEXT, synced_fingerprint TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    `
   }
 ];
 
