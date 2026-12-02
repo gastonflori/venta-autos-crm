@@ -2,11 +2,11 @@
 
 Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar desde la "Próxima tarea".
 
-## Estado actual (último deploy: ciclo 14, verificar con list-deployments)
+## Estado actual (último deploy: ciclo 51, commit 074a8ef, verificado el 02/12/2026)
 
 - **Producción:** https://venta-autos-crm-production.up.railway.app (sitio), `/panel` (panel interno) y `/mi-cuenta` (portal de clientes).
 - **Railway:** proyecto `ef1e4472-…`, servicio `venta-autos-crm` (`d919265e-…`), entorno production (`1c7a8a3e-…`) y volumen `/data` de 500 MB.
-  - La fuente es GitHub `gastonflori/venta-autos-crm@main`: cada push despliega.
+  - La fuente es GitHub `gastonflori/venta-autos-crm@main`. El webhook no dispara deploy automáticamente: después del push ejecutar `connect-service-source` en Railway.
   - Builder: Dockerfile.
 - **Datos de producción:** sin unidades reales cargadas. La versión 1 tenía solo datos de prueba; se conservan en la tabla `app_state`.
 
@@ -337,5 +337,5 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 
 ## Próxima tarea exacta
 
-1. **Publicar (bloqueado por la PC desconectada):** cuando la PC vuelva a estar conectada al puente, copiar el último paquete `lake-update-*.tgz` a `C:\Users\Gaston\venta-autos-crm\`, extraerlo con `tar --overwrite --exclude=./node_modules -xzf`, ejecutar `scripts\publicar.cmd`, verificar `git log` y `git status`, llamar `connect-service-source` (proyecto ef1e4472-14fd-435a-b909-dc86fc65963b, servicio d919265e-315a-4f6e-a024-f53a847c9281, rama main) y verificar el deploy: estado SUCCESS, log "Lake Motors escuchando", migraciones 7 a 12 aplicadas con respaldo previo, `/api/health`, `/autos`, `/vende-tu-auto` y el panel.
-2. Ciclo 52: después del deploy, recorrer producción con un usuario real (sin cargar demo) y revisar que la configuración inicial (datos de la agencia, WhatsApp, ciudad) esté completa; avisar qué falta cargar.
+1. **Ciclo 52:** recorrer producción con un usuario real (sin cargar demo) y revisar que la configuración inicial (datos de la agencia, WhatsApp, ciudad) esté completa; avisar qué falta cargar. El código de los ciclos 15 a 51 fue publicado como `074a8ef` y Railway marcó SUCCESS; `/api/health`, `/autos`, `/vende-tu-auto` y `/panel` respondieron 200. La migración 7 a 12 y el respaldo previo se probaron sobre una copia de la versión 6; no se inspeccionó el registro de migraciones de la base de producción.
+2. Paginar `/api/vehicles` en el panel si el stock supera las 2.000 unidades.

@@ -1,3 +1,3 @@
 @echo off
-REM Publica los cambios (commit + push). Railway despliega automaticamente.
+REM Publica en GitHub (commit + push). Luego activar deploy en Railway.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0publicar.ps1"
