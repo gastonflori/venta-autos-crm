@@ -873,8 +873,8 @@ module.exports = function register(app) {
     if (ctx.can("settings")) {
       const last = db.prepare("SELECT MAX(at) AS at FROM audit_log WHERE action = 'backup_full'").get().at;
       const hasData = db.prepare("SELECT (SELECT COUNT(*) FROM vehicles WHERE is_demo = 0) + (SELECT COUNT(*) FROM customers WHERE is_demo = 0) AS n").get().n;
-      if (hasData && (!last || last < new Date(Date.now() - 30 * 86400000).toISOString()))
-        alerts.push({ level: "media", text: last ? `El último respaldo completo descargado tiene más de 30 días` : "Todavía no descargaste un respaldo completo (base, fotos y documentos)", link: "#/config?tab=respaldo" });
+      if (hasData && (!last || last < new Date(Date.now() - 7 * 86400000).toISOString()))
+        alerts.push({ level: "media", text: last ? "Hace más de 7 días que no solicitás un respaldo completo fuera de Railway" : "Todavía no solicitaste un respaldo completo (base, fotos y documentos)", link: "#/config?tab=respaldo" });
     }
     if (out.tasks.overdue) alerts.push({ level: "media", text: `${out.tasks.overdue} tarea(s) vencida(s)`, link: "#/agenda" });
     if (out.leads.followups_due) alerts.push({ level: "media", text: `${out.leads.followups_due} seguimiento(s) para hoy o atrasados`, link: "#/consultas?followup=1" });
@@ -1252,7 +1252,8 @@ module.exports = function register(app) {
   r("GET", "/api/backups", { perm: "settings" }, ctx => {
     const dir = path.join(ctx.app.dataDir, "backups");
     const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith(".db")).map(f => ({ name: f, size: fs.statSync(path.join(dir, f)).size, at: fs.statSync(path.join(dir, f)).mtime })) : [];
-    return { rows: files.sort((a, b) => b.at - a.at) };
+    const lastFullRequest = ctx.db.prepare("SELECT MAX(at) AS at FROM audit_log WHERE action = 'backup_full'").get().at;
+    return { rows: files.sort((a, b) => b.at - a.at), last_full_requested_at: lastFullRequest };
   });
   r("POST", "/api/backups", { perm: "settings" }, ctx => {
     const dir = path.join(ctx.app.dataDir, "backups"); fs.mkdirSync(dir, { recursive: true });

@@ -43,6 +43,16 @@ Archivo de seguimiento entre sesiones. **Leerlo primero al retomar** y continuar
 - Prueba E2E de portada, enlace a ficha, filtros conservados y nuevo CSS; benchmark de catálogo sintético. Revisar visualmente en navegador real antes del cierre del despliegue.
 
 
+### Ciclo 54 (02/12/2026): revisión de contenido en producción
+- La portada real tenía una unidad publicada sin foto pública ni precio, pero el texto predeterminado afirmaba que había fotos, precios y documentación en regla. Se cambiaron los textos predeterminados por afirmaciones verificables; las instalaciones anteriores con esos textos exactos reciben una versión neutral sin sobrescribir personalizaciones del administrador.
+- Los chips de filtro ya no arrastran parámetros vacíos al quitar un filtro. Pruebas E2E y revisión de sitio en navegador.
+
+### Ciclo 55 (02/12/2026): respaldo antes de cargar datos reales
+- Confirmado con Railway: el servicio usa volumen persistente `/data` de 500 MB; no tiene snapshots ni programación de copias nativas. La creación de una copia nativa respondió que requiere un workspace Pro. Las copias diarias de la base se guardan dentro del mismo volumen, por lo que no son una copia separada.
+- La sección Configuración → Respaldo explica rutas, alcance y riesgo, muestra cuándo se solicitó la última descarga completa y pide verificar el archivo fuera de Railway. El tablero recuerda descargarlo cada 7 días cuando hay datos reales.
+- El `.tar.gz` completo incluye SQLite, fotos y documentos; la prueba E2E lo extrae y compara una foto byte a byte. Para automatizar una copia externa haría falta configurar almacenamiento adicional (por ejemplo S3), con credenciales y costo de almacenamiento.
+
+
 ### Ciclo 1 (01/12/2026): acceso
 - **Problema:** Gastón intentó entrar con su usuario del personal en "Mi cuenta", que es el portal de clientes.
 - **Cambios:**

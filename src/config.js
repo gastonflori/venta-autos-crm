@@ -119,16 +119,16 @@ const DEFAULT_SETTINGS = {
   business: {
     name: "Lake Motors",
     legal_name: "",
-    tagline: "Autos seleccionados, financiación y atención personalizada",
+    tagline: "Encontrá tu próximo auto y consultanos",
     address: "", city: "", phone: "", whatsapp: "", email: "",
     hours: "", instagram: "", facebook: "", maps_url: "",
-    about: "Somos una agencia de autos dedicada a ofrecer unidades revisadas, con documentación en regla y atención personalizada en cada etapa de la compra.",
+    about: "En nuestra agencia podés explorar los autos disponibles y consultarnos por cada unidad. Te acompañamos durante la búsqueda y la operación.",
     logo_url: "/assets/logo-web.png",
     site_url: ""
   },
   site: {
     hero_title: "Encontrá tu próximo auto",
-    hero_subtitle: "Unidades revisadas, con fotos reales y precios claros.",
+    hero_subtitle: "Explorá las unidades disponibles y consultanos por la que te interese.",
     show_prices: true,
     whatsapp_message: "Hola, quiero consultar por el {vehiculo} ({link})",
     show_reserved: true,
@@ -136,7 +136,7 @@ const DEFAULT_SETTINGS = {
     show_price_drop: true,
     show_tradein: true,
     price_drop_days: 30,
-    footer_note: "Las imágenes y datos son orientativos. Precios sujetos a confirmación."
+    footer_note: "Disponibilidad, características y precios sujetos a confirmación."
   },
   commercial: {
     financing_plans: [],

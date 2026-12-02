@@ -42,6 +42,13 @@ module.exports = function site(app) {
     if (!s.site.show_prices || !v.list_price) return "Consultar precio";
     return fmtMoney(v.list_price, v.currency);
   }
+  // Los textos iniciales de instalaciones anteriores prometían atributos no siempre cargados.
+  // Respetar cualquier contenido personalizado por la agencia.
+  const aboutText = b => b.about === C.DEFAULT_SETTINGS.business.about || b.about === "Somos una agencia de autos dedicada a ofrecer unidades revisadas, con documentación en regla y atención personalizada en cada etapa de la compra."
+    ? "En nuestra agencia podés explorar los autos disponibles y consultarnos por cada unidad. Te acompañamos durante la búsqueda y la operación."
+    : b.about;
+  const taglineText = b => b.tagline === "Autos seleccionados, financiación y atención personalizada" ? "Encontrá tu próximo auto y consultanos" : b.tagline;
+  const footerText = site => site.footer_note === "Las imágenes y datos son orientativos. Precios sujetos a confirmación." ? "Disponibilidad, características y precios sujetos a confirmación." : site.footer_note;
   // Simulador de cuotas: solo con planes cargados por la agencia (coeficientes reales de su banco o financiera).
   function financing(v, s, row) {
     const plans = (s.commercial.financing_plans || []).filter(p => p.months && p.coef);
@@ -104,11 +111,11 @@ ${demo ? '<div class="demo-banner" role="note">Sitio en modo demostración: las 
 <main id="contenido">${body}</main>
 <footer class="foot">
   <div class="wrap foot-grid">
-    <div><strong>${e(b.name)}</strong><p>${e(b.tagline || "")}</p></div>
+    <div><strong>${e(b.name)}</strong><p>${e(taglineText(b) || "")}</p></div>
     <div>${b.address ? `<p>${e(b.address)}${b.city ? ", " + e(b.city) : ""}</p>` : ""}${b.phone ? `<p>Tel: <a href="tel:${e(b.phone.replace(/\s/g, ""))}">${e(b.phone)}</a></p>` : ""}${b.email ? `<p><a href="mailto:${e(b.email)}">${e(b.email)}</a></p>` : ""}${b.hours ? `<p>${e(b.hours)}</p>` : ""}</div>
     <div class="social">${s.site.show_tradein !== false ? `<a href="/vende-tu-auto">Vendé tu auto</a>` : ""}${b.instagram ? `<a href="${e(b.instagram)}" rel="noopener" target="_blank">Instagram</a>` : ""}${b.facebook ? `<a href="${e(b.facebook)}" rel="noopener" target="_blank">Facebook</a>` : ""}<a href="/panel" rel="nofollow">Acceso personal</a></div>
   </div>
-  <div class="wrap fine">${e(s.site.footer_note || "")}</div>
+  <div class="wrap fine">${e(footerText(s.site) || "")}</div>
 </footer>
 <a class="fav-float hidden" href="/favoritos" data-favs-link>♡ <span data-favs-n>0</span> guardados</a>
 ${wa ? `<a class="wa-float" href="${e(wa)}" target="_blank" rel="noopener" aria-label="Escribinos por WhatsApp">${waIcon()}</a>` : ""}
@@ -140,13 +147,14 @@ ${wa ? `<a class="wa-float" href="${e(wa)}" target="_blank" rel="noopener" aria-
     const latest = all.filter(v => v.status === "publicado").sort((a, b) => (b.published_at || "").localeCompare(a.published_at || "")).slice(0, 6);
     const brands = [...new Set(all.map(v => v.brand))].sort();
     const b = s.business;
+    const subtitle = s.site.hero_subtitle === "Unidades revisadas, con fotos reales y precios claros." ? "Explorá las unidades disponibles y consultanos por la que te interese." : s.site.hero_subtitle;
     const cover = featured.find(v => v.photos.length) || latest.find(v => v.photos.length);
     const body = `
 <section class="hero"><div class="wrap hero-layout">
   <div class="hero-copy">
   <span class="eyebrow">${e(b.name)}${b.city ? ` · ${e(b.city)}` : ""}</span>
   <h1>${e(s.site.hero_title)}</h1>
-  <p>${e(s.site.hero_subtitle)}</p>
+  <p>${e(subtitle)}</p>
   <form class="hero-search" action="/autos" method="get" role="search">
     <label class="sr" for="hq">Buscar</label>
     <input id="hq" name="q" placeholder="Marca, modelo o versión" autocomplete="off">
@@ -163,12 +171,12 @@ ${featured.length ? `<section class="wrap block"><div class="block-head"><h2>Des
 <section class="wrap block"><div class="block-head"><h2>Últimos ingresos</h2><a href="/autos?orden=recientes">Ver todos</a></div>
 ${latest.length ? `<div class="grid">${latest.map(v => card(v, s)).join("")}</div>` : `<p class="empty">Pronto vas a encontrar nuestras unidades publicadas acá. Mientras tanto, <a href="/contacto">escribinos</a>.</p>`}</section>
 <section class="why"><div class="wrap why-grid">
-  <div><span class="why-number">01 / STOCK</span><h3>Información para decidir</h3><p>Compará características, fotos y precios de las unidades publicadas.</p></div>
+  <div><span class="why-number">01 / STOCK</span><h3>Información para decidir</h3><p>Revisá los datos disponibles de cada unidad y consultanos lo que falte.</p></div>
   <div><span class="why-number">02 / CONTACTO</span><h3>Consultá por cada auto</h3><p>Tu mensaje queda asociado a la unidad para que podamos responderte con contexto.</p></div>
   <div><span class="why-number">03 / TU USADO</span><h3>También podés vender</h3><p>Envianos los datos de tu auto para solicitar una tasación.${s.site.show_tradein !== false ? ` <a href="/vende-tu-auto">Empezar ahora</a>.` : ""}</p></div>
 </div></section>
-<section class="wrap block about-short"><h2>Sobre ${e(b.name)}</h2><p>${e(b.about)}</p><a class="btn ghost" href="/contacto">Contactanos</a></section>`;
-    return layout(req, s, { title: `${b.name} | Autos usados y 0 km${b.city ? " en " + b.city : ""}`, description: `${b.name}: ${s.site.hero_subtitle} ${all.length} unidades disponibles.`, body, canonical: "/",
+<section class="wrap block about-short"><h2>Sobre ${e(b.name)}</h2><p>${e(aboutText(b))}</p><a class="btn ghost" href="/contacto">Contactanos</a></section>`;
+    return layout(req, s, { title: `${b.name} | Autos usados y 0 km${b.city ? " en " + b.city : ""}`, description: `${b.name}: ${subtitle} ${all.length} unidades disponibles.`, body, canonical: "/",
       jsonld: { "@context": "https://schema.org", "@type": "AutoDealer", name: b.name, url: baseUrl(req, s), telephone: b.phone || undefined, address: b.address ? { "@type": "PostalAddress", streetAddress: b.address, addressLocality: b.city || undefined, addressCountry: "AR" } : undefined } });
   }
 
@@ -208,7 +216,7 @@ ${latest.length ? `<div class="grid">${latest.map(v => card(v, s)).join("")}</di
     const FILTER_KEYS = ["q", "marca", "modelo", "combustible", "transmision", "carroceria", "moneda", "rebajados", "anio_min", "anio_max", "km_max", "precio_min", "precio_max"];
     const active = FILTER_KEYS.filter(k => q[k]).length;
     const filterLabels = { q: "Búsqueda", marca: "Marca", modelo: "Modelo", combustible: "Combustible", transmision: "Transmisión", carroceria: "Carrocería", moneda: "Moneda", rebajados: "Bajó de precio", anio_min: "Año desde", anio_max: "Año hasta", km_max: "Km hasta", precio_min: "Precio desde", precio_max: "Precio hasta" };
-    const clearFilter = key => { const p = new URLSearchParams(Object.fromEntries(Object.entries(q).filter(([k]) => (FILTER_KEYS.includes(k) || k === "orden") && k !== key && !(key === "marca" && k === "modelo")))); const t = p.toString(); return "/autos" + (t ? "?" + t : ""); };
+    const clearFilter = key => { const p = new URLSearchParams(Object.fromEntries(Object.entries(q).filter(([k, v]) => v && (FILTER_KEYS.includes(k) || k === "orden") && k !== key && !(key === "marca" && k === "modelo")))); const t = p.toString(); return "/autos" + (t ? "?" + t : ""); };
     const PER = 24; const total = rows.length; const pages = Math.max(1, Math.ceil(total / PER));
     const page = Math.min(pages, Math.max(1, parseInt(q.pagina, 10) || 1));
     const pageRows = rows.slice((page - 1) * PER, page * PER);
@@ -431,8 +439,8 @@ ${latest.length ? `<div class="grid">${latest.map(v => card(v, s)).join("")}</di
   }
   function about(req, s) {
     const b = s.business;
-    return layout(req, s, { title: `Nosotros | ${b.name}`, description: b.about.slice(0, 160), active: "nosotros",
-      body: `<section class="wrap block narrow"><h1>Sobre ${e(b.name)}</h1><p class="desc">${e(b.about).replace(/\n/g, "<br>")}</p><a class="btn" href="/autos">Ver autos disponibles</a></section>` });
+    return layout(req, s, { title: `Nosotros | ${b.name}`, description: aboutText(b).slice(0, 160), active: "nosotros",
+      body: `<section class="wrap block narrow"><h1>Sobre ${e(b.name)}</h1><p class="desc">${e(aboutText(b)).replace(/\n/g, "<br>")}</p><a class="btn" href="/autos">Ver autos disponibles</a></section>` });
   }
 
   // ---------- Portal de clientes ----------

@@ -141,6 +141,7 @@ test("6-7. Publicar, ver en el sitio y filtrar el catálogo", async () => {
   const home = await (await req("anon", "GET", "/", null, true)).text();
   assert.ok(home.includes('class="hero-vehicle"') && home.includes(`/autos/${S.slug}`), "la portada enlaza a una unidad publicada con foto");
   assert.ok(home.includes('site-premium.css'), "la presentación pública carga en todas las páginas");
+  assert.ok(!home.includes('Unidades revisadas, con fotos reales y precios claros.'), "no se prometen atributos no comprobados");
   assert.equal((await req("anon", "GET", "/assets/site-premium.css", null, true)).status, 200);
   html = await (await req("anon", "GET", "/autos?marca=Ford", null, true)).text();
   assert.ok(!html.includes(`/autos/${S.slug}`) && html.includes("No encontramos"));
@@ -651,6 +652,8 @@ test("Ciclo 24: trámite de transferencia por venta", async () => {
 test("Ciclo 26: respaldo completo (.tar.gz) y respaldo automático con rotación", async () => {
   const dash0 = await ok("admin", "GET", "/api/dashboard");
   assert.ok(dash0.alerts.some(a => /respaldo completo/.test(a.text)), "recordatorio si nunca se descargó");
+  const bk0 = await ok("admin", "GET", "/api/backups");
+  assert.equal(bk0.last_full_requested_at, null);
   assert.equal((await req("vendedor", "GET", "/api/backup/full", null, true)).status, 403);
   const res = await req("admin", "GET", "/api/backup/full", null, true);
   assert.equal(res.status, 200);
@@ -668,6 +671,7 @@ test("Ciclo 26: respaldo completo (.tar.gz) y respaldo automático con rotación
   const anyPub = pub[0]; assert.deepEqual(fs.readFileSync(path.join(out, "uploads", "public", anyPub)), fs.readFileSync(path.join(app.uploadDir, "public", anyPub)), "archivos idénticos");
   const dash1 = await ok("admin", "GET", "/api/dashboard");
   assert.ok(!dash1.alerts.some(a => /respaldo completo/.test(a.text)), "el recordatorio desaparece");
+  assert.ok((await ok("admin", "GET", "/api/backups")).last_full_requested_at);
   // Automático: uno por día, rotación
   const dir = path.join(app.dataDir, "backups"); fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "pre-migracion-prueba.db"), "x");
